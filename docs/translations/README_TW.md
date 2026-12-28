@@ -1,15 +1,17 @@
-[English](README.md) | [简体中文](README_CN.md) | [繁體中文](README_TW.md) | [日本語](README_JP.md)
+> These pages describe the earlier [neosun100/sharp](https://github.com/neosun100/sharp) project. See the [current README](../../README.md).
+
+[English](../../README.md) | [简体中文](README_CN.md) | [繁體中文](README_TW.md) | [日本語](README_JP.md)
 
 # 🎯 SHARP - 單目視圖合成
 
 [![Docker](https://img.shields.io/badge/Docker-neosun%2Fsharp-blue?logo=docker)](https://hub.docker.com/r/neosun/sharp)
 [![Version](https://img.shields.io/badge/version-v1.0.0-green)](https://github.com/neosun100/sharp/releases)
-[![License](https://img.shields.io/badge/license-Apple%20Sample%20Code-lightgrey)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apple%20Sample%20Code-lightgrey)](../../LICENSE)
 [![arXiv](https://img.shields.io/badge/arXiv-2512.10685-b31b1b.svg)](https://arxiv.org/abs/2512.10685)
 
 > 一秒內從單張圖片生成互動式 3D 場景
 
-![Demo](assets/demo.gif)
+![Demo](../../assets/demo.gif)
 
 ## ✨ 什麼是 SHARP？
 
@@ -194,7 +196,7 @@ SHARP 包含 MCP（Model Context Protocol）伺服器，用於 AI 助手整合�
 
 ## 📄 授權條款
 
-本專案使用 Apple 範例程式碼授權。詳見 [LICENSE](LICENSE)。
+本專案使用 Apple 範例程式碼授權。詳見 [LICENSE](../../LICENSE)。
 
 ## ⭐ Star History
 

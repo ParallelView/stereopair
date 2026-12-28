@@ -1,11 +1,13 @@
-# Contribution Guide
+# Contributing
 
-Thanks for your interest in contributing. This project was released to accompany a research paper for purposes of reproducibility, and beyond its publication there are limited plans for future development of the repository.
+Bug reports, ideas and pull requests are welcome.
 
-While we welcome new pull requests and issues please note that our response may be limited. Forks and out-of-tree improvements are strongly encouraged.
+- **Something broke?** [Open an issue](https://github.com/ParallelView/stereopair/issues) with your computer and graphics card, what you did, and the log. In the app, **Show log** opens its folder.
+- **Changing code?** [Run from source](docs/run-from-source.md), and run the tests before you send a pull request:
 
-## Before you get started
+  ```bash
+  uv pip install -p .venv -e ".[dev]"
+  .venv/bin/python -m pytest
+  ```
 
-By submitting a pull request, you represent that you have the right to license your contribution to Apple and the community, and agree by submitting the patch that your contributions are licensed under the [LICENSE](LICENSE).
-
-We ask that all community members read and observe our [Code of Conduct](CODE_OF_CONDUCT.md).
+By sending a pull request, you confirm that you have the right to share your work under this repository's [license](LICENSE). Please follow the [code of conduct](CODE_OF_CONDUCT.md).

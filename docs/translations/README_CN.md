@@ -1,15 +1,17 @@
-[English](README.md) | [简体中文](README_CN.md) | [繁體中文](README_TW.md) | [日本語](README_JP.md)
+> These pages describe the earlier [neosun100/sharp](https://github.com/neosun100/sharp) project. See the [current README](../../README.md).
+
+[English](../../README.md) | [简体中文](README_CN.md) | [繁體中文](README_TW.md) | [日本語](README_JP.md)
 
 # 🎯 SHARP - 单目视图合成
 
 [![Docker](https://img.shields.io/badge/Docker-neosun%2Fsharp-blue?logo=docker)](https://hub.docker.com/r/neosun/sharp)
 [![Version](https://img.shields.io/badge/version-v1.0.0-green)](https://github.com/neosun100/sharp/releases)
-[![License](https://img.shields.io/badge/license-Apple%20Sample%20Code-lightgrey)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apple%20Sample%20Code-lightgrey)](../../LICENSE)
 [![arXiv](https://img.shields.io/badge/arXiv-2512.10685-b31b1b.svg)](https://arxiv.org/abs/2512.10685)
 
 > 一秒内从单张图片生成交互式 3D 场景
 
-![Demo](assets/demo.gif)
+![Demo](../../assets/demo.gif)
 
 ## ✨ 什么是 SHARP？
 
@@ -238,7 +240,7 @@ sharp/
 
 ## 📄 许可证
 
-本项目使用 Apple 示例代码许可证。详见 [LICENSE](LICENSE)。
+本项目使用 Apple 示例代码许可证。详见 [LICENSE](../../LICENSE)。
 
 ## 🙏 致谢
 

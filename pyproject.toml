@@ -25,8 +25,8 @@ dev = ["pytest"]
 sharp = "sharp.cli:main_cli"
 
 [project.urls]
-Homepage = "https://github.com/apple/ml-sharp"
-Repository = "https://github.com/apple/ml-sharp"
+Homepage = "https://github.com/ParallelView/stereopair"
+Upstream = "https://github.com/apple/ml-sharp"
 
 [build-system]
 requires = ["setuptools", "setuptools-scm"]

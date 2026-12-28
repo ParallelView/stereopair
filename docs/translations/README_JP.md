@@ -1,15 +1,17 @@
-[English](README.md) | [简体中文](README_CN.md) | [繁體中文](README_TW.md) | [日本語](README_JP.md)
+> These pages describe the earlier [neosun100/sharp](https://github.com/neosun100/sharp) project. See the [current README](../../README.md).
+
+[English](../../README.md) | [简体中文](README_CN.md) | [繁體中文](README_TW.md) | [日本語](README_JP.md)
 
 # 🎯 SHARP - 単眼ビュー合成
 
 [![Docker](https://img.shields.io/badge/Docker-neosun%2Fsharp-blue?logo=docker)](https://hub.docker.com/r/neosun/sharp)
 [![Version](https://img.shields.io/badge/version-v1.0.0-green)](https://github.com/neosun100/sharp/releases)
-[![License](https://img.shields.io/badge/license-Apple%20Sample%20Code-lightgrey)](LICENSE)
+[![License](https://img.shields.io/badge/license-Apple%20Sample%20Code-lightgrey)](../../LICENSE)
 [![arXiv](https://img.shields.io/badge/arXiv-2512.10685-b31b1b.svg)](https://arxiv.org/abs/2512.10685)
 
 > 1枚の画像から1秒以内にインタラクティブな3Dシーンを生成
 
-![Demo](assets/demo.gif)
+![Demo](../../assets/demo.gif)
 
 ## ✨ SHARPとは？
 
@@ -194,7 +196,7 @@ MCPクライアント設定に追加（例：Claude Desktop）：
 
 ## 📄 ライセンス
 
-このプロジェクトはAppleサンプルコードライセンスを使用しています。詳細は[LICENSE](LICENSE)を参照。
+このプロジェクトはAppleサンプルコードライセンスを使用しています。詳細は[LICENSE](../../LICENSE)を参照。
 
 ## ⭐ Star History
 

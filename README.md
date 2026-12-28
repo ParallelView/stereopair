@@ -1,357 +1,143 @@
-[English](README.md) | [简体中文](README_CN.md) | [繁體中文](README_TW.md) | [日本語](README_JP.md)
+<div align="center">
 
-# Sharp Parallel View
+<img src="docs/images/icon.png" width="128" alt="Stereopair icon">
 
-This fork adds side-by-side stereo photos, video, GIFs, and live camera and
-screen preview to Apple SHARP and the neosun100 web application.
+# Stereopair
 
-It's a pretty significant upgrade and makes it possible to do real time 3D conversion on modern hardware.
+**Turn any photo, video or GIF into 3D you can see with your bare eyes.**
 
-The [source license](LICENSE), [model license](LICENSE_MODEL), and
-[acknowledgements](ACKNOWLEDGEMENTS) describe the upstream terms. The Docker
-build downloads the model checkpoint from Apple.
+Made for [r/ParallelView](https://www.reddit.com/r/ParallelView/) and [r/CrossView](https://www.reddit.com/r/CrossView/). Free, and it runs on your own computer.
 
-## ✨ What is SHARP?
+[![Download for Mac](https://img.shields.io/badge/Download_for_Mac-1c1d1e?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/ParallelView/stereopair/releases/latest)
+[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-1a8f99?style=for-the-badge)](https://github.com/ParallelView/stereopair/releases/latest)
 
-SHARP (Sharp Monocular View Synthesis) is an AI model from Apple Research that converts a single 2D photograph into a 3D Gaussian Splat representation. This enables:
+<table>
+<tr>
+<td width="33%"><img src="docs/images/fox.gif" alt="A red fox, moving slightly to show depth"></td>
+<td width="33%"><img src="docs/images/astronaut.gif" alt="An astronaut floating above Earth, moving slightly to show depth"></td>
+<td width="33%"><img src="docs/images/pearl.gif" alt="Girl with a Pearl Earring, moving slightly to show depth"></td>
+</tr>
+</table>
 
-- **Photo to 3D**: Transform any photo into an interactive 3D scene
-- **Real-time Rendering**: Generated 3DGS can be rendered in real-time
-- **Ultra Fast**: Less than 1 second inference on GPU
-- **Zero-shot Generalization**: Works on any image without fine-tuning
+Each of these was one flat picture.
 
-### Use Cases
+</div>
 
-| Industry | Application |
-|----------|-------------|
-| E-commerce | 360° product views from single photo |
-| Real Estate | Virtual property tours |
-| Social Media | 3D photo effects |
-| Gaming/VFX | Rapid 3D asset prototyping |
-| AR/VR | Quick environment generation |
+## Try it right now
 
-> ⚠️ **Note**: SHARP generates small-range view synthesis (±15-30°), not full 360° reconstruction. It's ideal for parallax effects and depth-aware rendering.
+<table>
+<tr>
+<th>Parallel view</th>
+<td align="center"><img src="docs/images/fox-parallel.jpg" width="480" alt="Red fox stereo pair for parallel viewing"></td>
+</tr>
+<tr>
+<th>Cross view</th>
+<td align="center"><img src="docs/images/fox-cross.jpg" width="480" alt="Red fox stereo pair for cross-eyed viewing"></td>
+</tr>
+</table>
 
-## 🚀 Quick Start
+- **Parallel view:** relax your eyes as if you were looking at something far behind the screen, until the two pictures drift into one.
+- **Cross view:** cross your eyes slightly until a third picture appears in the middle, then focus on that one.
 
-### Apple Silicon Mac
+New to this? Make the picture small, sit back, and give it a minute. Stop if your eyes feel strained.
 
-SHARP runs natively on Apple GPUs. Docker is not needed, and cannot use the Mac's GPU.
+## What it does
 
-```bash
-brew install uv ffmpeg
-```
+<img src="docs/images/app.jpg" alt="Stereopair with four converted pictures. The red fox is shown as a side-by-side pair.">
 
-```bash
-./start_mac.sh
-```
+- **Photos, videos and GIFs**, one at a time or a whole folder at once.
+- **Parallel or cross-eyed** with one click, even after converting.
+- **Depth you can feel out.** Move the slider and the photo follows right away, with no new conversion.
+- **Check your work without free-viewing.** Preview as a wiggle, or in red/cyan for 3D glasses.
+- **Live mode** turns a camera, window or screen into 3D as it moves.
+- **3D scenes too.** Export a Gaussian splat (`.ply`) and an orbit video.
+- **Private.** After setup it works offline, and your pictures never leave your computer.
 
-Open [SHARP](http://localhost:8080). The first run creates `.venv` and installs the
-dependencies. The first prediction downloads the 2.6 GB model.
+<table>
+<tr>
+<td width="50%"><img src="docs/images/compare.jpg" alt="Six depths of the same painting side by side"></td>
+<td width="50%"><img src="docs/images/anaglyph.jpg" alt="The astronaut in red and cyan"></td>
+</tr>
+<tr>
+<td align="center">Compare six depths and pick one</td>
+<td align="center">Red/cyan preview for 3D glasses</td>
+</tr>
+</table>
 
-- [MLX](https://github.com/ml-explore/mlx) runs the model, including on the M5's GPU neural
-  accelerators, and a built-in Metal rasterizer replaces the CUDA-only `gsplat` package.
-  Xcode is not required. Without MLX, SHARP falls back to slower PyTorch (MPS).
-- VideoToolbox encodes MP4 output in hardware.
-- Only this Mac can connect by default. Set `HOST=0.0.0.0` for LAN access, and
-  `PORT` to use another port.
-- Video decoding, prediction, rendering, and encoding overlap. Keep **Frames per batch** at 1,
-  because larger batches do not run faster on a Mac.
-- **Standard** and **Mixed precision** run the same 16-bit network on a Mac, so they are equally
-  fast. Use **Draft** for the smoothest live view.
-
-Measured on an M5 Pro with 24 GB, for a 1280 × 586 stereo video at default settings:
-
-| Prediction mode | PyTorch (MPS) | MLX |
-|-----------------|---------------|-----|
-| Standard | 0.2 frames/s | 0.7 frames/s |
-| Fewer tiles | 0.8 frames/s | 0.85 frames/s |
-| Compact | 3.0 frames/s | 3.9 frames/s |
-| Draft | 5.9 frames/s | 12 frames/s |
-
-The command line works too: `.venv/bin/sharp predict -i photo.jpg -o output --render`.
-Run the tests with `uv pip install -p .venv -e ".[dev]"` and `.venv/bin/python -m pytest`.
-
-### Docker (NVIDIA)
-
-From the repository root, build and run the fork on a host with NVIDIA Container
-Toolkit configured.
-
-```bash
-docker build -t sharp-local:dev .
-docker run -d --name sharp-dev --restart unless-stopped \
-  --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all \
-  -p 127.0.0.1:8080:8080 sharp-local:dev
-```
-
-Open [SHARP](http://localhost:8080) or [API docs](http://localhost:8080/docs).
-For Compose, run `docker compose up --build -d`. Compose uses the local fork
-image tag and mounts the configured data directory. See [.env.example](.env.example).
-
-## 📦 Features
-
-This Docker image provides three interfaces:
-
-| Interface | Port | Description |
-|-----------|------|-------------|
-| Web UI | 8080 | Upload images, view 3D results |
-| REST API | 8080 | Programmatic access with Swagger docs |
-| MCP Server | stdio | AI assistant integration |
-
-## 🌐 Web UI
-
-Access `http://localhost:8080` for the web interface:
-
-- Upload a photo, a batch of photos, or a folder containing photos and GIFs.
-  Save individual outputs, download a ZIP, or use direct folder downloads.
-- Render videos and GIFs with adjustable FPS, prediction resolution, and up to
-  24 frames per batch. When GPU memory runs low, SHARP retries with smaller batches.
-- Stereo photos are saved as high-quality JPEG. Choose PNG (`image_format=png` in the API)
-  for lossless files, which are several times larger.
-- Set stereo depth from 0% to 800% with 200% as the default. Finished photos redraw
-  at the new depth right away. The six most recent scenes stay in memory for this.
-- Switch between **Parallel** (left-eye view on the left, also for headsets) and **Cross-eyed**
-  (views swapped). It applies to previews, downloads, and Live, including finished files.
-- View results side by side, as a wiggle, or in red/cyan for 3D glasses. Stop a video or GIF
-  job to save the processed portion.
-- Open **Live Stereo** for camera or screen capture with crop, rotation, a
-  floating preview on supported browsers, and an FPS counter.
-- Compare watermarked depth settings with
-  `python3 scripts/stereo_depth_sweep.py photo.jpg --depths 100 300 900`.
-
-Web outputs are stored under `/tmp/sharp/output` and expire after 24 hours by
-default. Set `OUTPUT_RETENTION_SECONDS` to change that duration.
-
-### Save batches directly to Downloads
-
-In Firefox, open `about:debugging#/runtime/this-firefox`, click **Load Temporary
-Add-on**, and select `browser-extension/manifest.json`. The extension is removed
-when Firefox restarts, so reload it there for the next session.
-
-
-Load the `browser-extension` directory as an unpacked extension in Chrome or
-Chromium. Open the browser's Extensions page, enable **Developer mode**, click
-**Load unpacked**, and select that directory. After generating a batch in SHARP,
-open **SHARP Folder Downloads** from the browser toolbar and click
-**Enable Download folder button**. Then click **Download folder** in SHARP.
-Grant access once for your SHARP address. The button appears automatically with batch results on later visits. The browser queues individual files under
-`SharpExtracts/<folder name> - YYYY-MM-DD/` in its Downloads directory.
-
-### Live Stereo from another LAN device
-
-Browsers allow capture over HTTP on localhost. A different device needs a trusted
-HTTPS connection to the SHARP host. The capture picker uses the camera or screen
-of the device viewing the page. Screen sharing also depends on browser support.
-
-1. On Ubuntu, use `hostname -I` to find your LAN IP. On a Mac, use `ipconfig getifaddr en0`. Generate certificates with
-   `python3 scripts/prepare_lan_https.py 192.168.1.50`, replacing the example IP.
-2. Copy **only** `~/sharp-lan-https/sharp-lan-ca.crt` to the client device and install
-   it as a trusted root certificate. Keep both private keys on the host. On iOS and
-   iPadOS, also enable full trust for the certificate in
-   **Settings → General → About → Certificate Trust Settings**.
-3. On a Mac, run the `./start_mac.sh` command that the script printed. With Docker,
-   rebuild the image and recreate the container with the options below. Download
-   any files you want to keep before removing an existing temp-storage container.
-
-```bash
-docker build -t sharp-local:dev .
-docker stop sharp-dev
-docker rm sharp-dev
-docker run -d --name sharp-dev --restart unless-stopped \
-  --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all -p 8080:8080 \
-  -v "$HOME/sharp-lan-https/server:/run/sharp-tls:ro" \
-  -e SHARP_TLS_CERT=/run/sharp-tls/server.crt \
-  -e SHARP_TLS_KEY=/run/sharp-tls/server.key sharp-local:dev
-```
-
-Open `https://192.168.1.50:8080/live` from the client device using the same IP
-that you used to generate the certificate. With TLS configured this port uses
-HTTPS for both local and LAN access. If the host IP changes, rerun the certificate
-script with the new IP and restart the container. The existing trusted CA carries over.
-
-## ComfyUI
-
-Run SHARP as a ComfyUI workflow with the included custom nodes. The photo graph
-exports a Gaussian splat and a side-by-side stereo image, with optional orbit
-video and stereo depth comparisons. The video graph converts uploaded clips
-and GIFs frame by frame. [ComfyUI installation and workflows](comfyui/README.md)
-
-## 📡 REST API
-
-### Endpoints
-
-| Method | Endpoint | Description |
-|--------|----------|-------------|
-| GET | `/health` | Health check |
-| POST | `/api/predict` | Generate a scene, stereo image, depth comparison, or video job |
-| GET | `/api/video-jobs/{id}` | Poll video or GIF progress |
-| POST | `/api/video-jobs/{id}/stop` | Stop and save a partial result |
-| GET | `/api/scenes/{id}/stereo` | Preview a recent stereo photo at another depth |
-| POST | `/api/scenes/{id}/stereo` | Save a recent stereo photo at another depth or format |
-| POST | `/api/files/{id}.mp4/swap-eyes` | Copy a stereo video or GIF with its eye views exchanged |
-| POST | `/api/live/frame` | Render one JPEG as live side-by-side stereo |
-| GET | `/api/files/{id}.ply` | Download PLY file |
-| GET | `/api/files/{id}.mp4` | Download video |
-| GET | `/api/gpu/status` | GPU status |
-| POST | `/api/gpu/offload` | Release GPU memory |
-| GET | `/docs` | Swagger documentation |
-
-### Example: Generate 3D Scene
-
-```bash
-# Upload image and generate 3D
-curl -X POST http://localhost:8080/api/predict \
-  -F "file=@photo.jpg" \
-  -F "render_video=true"
-
-# Response
-{
-  "task_id": "abc123",
-  "ply_url": "/api/files/abc123.ply",
-  "video_url": "/api/files/abc123.mp4"
-}
-
-# Download results
-curl -O http://localhost:8080/api/files/abc123.ply
-curl -O http://localhost:8080/api/files/abc123.mp4
-```
-
-### GPU Management
-
-```bash
-# Check GPU status
-curl http://localhost:8080/api/gpu/status
-# {"device":"cuda","model_loaded":true,"gpu_memory_allocated_mb":2694}
-
-# Release GPU memory
-curl -X POST http://localhost:8080/api/gpu/offload
-# {"status":"offloaded"}
-```
-
-## 🤖 MCP Integration
-
-SHARP includes an MCP (Model Context Protocol) server for AI assistant integration.
-
-### Configuration
-
-Add to your MCP client config (e.g., Claude Desktop):
-
-```json
-{
-  "mcpServers": {
-    "sharp": {
-      "command": "docker",
-      "args": ["exec", "-i", "sharp-service", "python", "mcp_server.py"]
-    }
-  }
-}
-```
-
-On an Apple Silicon Mac, run `./start_mac.sh` once, then use the full path to this folder:
-
-```json
-{
-  "mcpServers": {
-    "sharp": {
-      "command": "/path/to/sharp-parallel-view/.venv/bin/python",
-      "args": ["/path/to/sharp-parallel-view/mcp_server.py"]
-    }
-  }
-}
-```
-
-### Available Tools
-
-| Tool | Description |
-|------|-------------|
-| `predict` | Generate 3D from single image |
-| `batch_predict` | Process multiple images |
-| `gpu_status` | Check GPU status |
-| `gpu_offload` | Release GPU memory |
-| `get_supported_formats` | List supported image formats |
-
-### MCP Usage Example
-
-```
-User: Generate a 3D scene from /path/to/image.jpg
-
-Assistant: I'll generate a 3D Gaussian Splat from that image.
-[Calls predict tool with file_path="/path/to/image.jpg"]
-Result: PLY file saved to /tmp/sharp/output/image.ply
-```
-
-## ⚙️ Configuration
-
-### Environment Variables
-
-| Variable | Default | Description |
-|----------|---------|-------------|
-| `PORT` | 8080 | Server port |
-| `HOST` | 0.0.0.0 (127.0.0.1 with `start_mac.sh`) | Address to listen on |
-| `GPU_IDLE_TIMEOUT` | 300 | Seconds before auto-offload |
-| `MODEL_PATH` | (bundled) | Custom model path |
-
-### Hardware Requirements
-
-| Component | Minimum | Recommended |
-|-----------|---------|-------------|
-| GPU | 4GB VRAM, or Apple Silicon | 8GB+ VRAM, or Apple Silicon with 24GB memory |
-| RAM | 8GB | 16GB |
-| Storage | 20GB | 30GB |
-
-## 📁 Project Structure
-
-```
-sharp/
-├── app.py              # Flask API server
-├── gpu_manager.py      # GPU resource management
-├── mcp_server.py       # MCP interface
-├── templates/          # Web UI templates
-├── static/             # Frontend assets
-├── src/sharp/          # Core model code
-├── Dockerfile          # Container definition
-└── docker-compose.yml  # Compose config
-```
-
-## 🔧 Tech Stack
-
-- **Model**: Apple SHARP (3D Gaussian Splatting)
-- **Backend**: Flask + Gunicorn
-- **GPU**: PyTorch with CUDA 12.4, or Metal on Apple Silicon
-- **Container**: NVIDIA Docker
-- **MCP**: FastMCP
-
-## 📊 Performance
-
-| Metric | Value |
-|--------|-------|
-| Inference Time | ~1 second |
-| Video Rendering | ~80 seconds |
-| GPU Memory | ~2.7 GB |
-| PLY File Size | ~60 MB |
-
-## 📝 Changelog
-
-### v1.0.0 (2024-12-27)
-- Initial release
-- Web UI with video preview
-- REST API with Swagger docs
-- MCP server integration
-- Auto GPU memory management
-
-## 📄 License
-
-This project uses Apple's sample code license. See [LICENSE](LICENSE) for details.
-
-## 🙏 Acknowledgements
-
-- [Apple Research](https://machinelearning.apple.com/) - SHARP model
-- [3D Gaussian Splatting](https://repo-sam.inria.fr/fungraph/3d-gaussian-splatting/) - Rendering technique
-
-## ⭐ Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=neosun100/sharp&type=Date)](https://star-history.com/#neosun100/sharp)
-
-## 📱 关注公众号
-
-![公众号](https://img.aws.xin/uPic/扫码_搜索联合传播样式-标准色版.png)
+## Install
+
+| | Mac | Windows |
+| --- | --- | --- |
+| **You need** | Apple silicon (M1 or later), macOS 15 or later | Windows 10 or 11, an NVIDIA RTX graphics card with a current driver |
+| **Download** | [`.dmg` from the latest release](https://github.com/ParallelView/stereopair/releases/latest) | [`-setup.exe` from the latest release](https://github.com/ParallelView/stereopair/releases/latest) |
+| **First launch gets** | The 3D model (2.8 GB) | The 3D model (2.8 GB) and NVIDIA libraries (about 3.5 GB) |
+
+The apps are not signed with a paid developer certificate, so your computer warns you once. Only download them from this page.
+
+<details>
+<summary><b>Open it the first time on a Mac</b></summary>
+
+1. Open the DMG and drag **Stereopair** to **Applications**.
+2. Open the app. macOS says it could not be checked. Click **Done**.
+3. Go to **System Settings › Privacy & Security**, scroll down, click **Open Anyway**, and confirm.
+
+</details>
+
+<details>
+<summary><b>Open it the first time on Windows</b></summary>
+
+1. Run the installer. If Windows shows a blue warning, click **More info**, then **Run anyway**.
+2. Open **Stereopair** from the Start menu and click **Download**. Setup needs about 20 GB of free space while it works, and less afterwards.
+
+The Windows app is new. If something goes wrong, [open an issue](https://github.com/ParallelView/stereopair/issues) and attach the log that **Show log** opens.
+
+</details>
+
+AMD and Intel graphics cards are not supported yet. On Linux, [use Docker](docs/run-from-source.md#docker-nvidia).
+
+## Your first post
+
+1. Drop a photo on the page and click **Convert**. Pictures with a clear subject and something behind it work best.
+2. Pick **Parallel** for r/ParallelView or **Cross-eyed** for r/CrossView.
+3. Try a depth between 200% and 400%. If edges look smeared, lower it.
+4. Click **Download image** and post it.
+
+For videos, start with the **Draft** quality to check the depth, then convert again with a better one.
+
+## How fast is it?
+
+| On a Mac with M5 Pro | |
+| --- | --- |
+| Stereo photo | About 2 seconds |
+| New depth for a finished photo | About 0.05 seconds |
+| Video, Draft | 12 frames per second |
+| Video, Compact | 3.9 frames per second |
+| Video, Standard (best) | 0.7 frames per second |
+
+Measured with a 1280 × 586 video and default settings.
+
+## How it works
+
+[Apple's SHARP model](https://github.com/apple/ml-sharp) turns one picture into a cloud of over a million soft 3D points, called Gaussians. Stereopair then draws that cloud twice, from where each of your eyes would be. On a Mac it uses MLX and its own Metal renderer. On Windows and Linux it uses PyTorch and [gsplat](https://github.com/nerfstudio-project/gsplat).
+
+It cannot see behind things, so very strong depth stretches the edges of objects.
+
+## More
+
+- [Run from source](docs/run-from-source.md): Mac, Docker, settings, and building the apps
+- [Tips](docs/tips.md): batch downloads with the browser extension, and Live from a phone or headset
+- [API](docs/api.md): REST API and MCP server
+- [ComfyUI](comfyui/README.md): custom nodes and workflows
+
+## License and credits
+
+> [!IMPORTANT]
+> Apple licenses the SHARP model for **non-commercial research use only**. The app downloads it from Apple and asks you to accept [that license](LICENSE_MODEL) first. Read it before you use the results for anything commercial.
+
+The code is under [Apple's sample code license](LICENSE), like the projects it builds on. See the [acknowledgements](ACKNOWLEDGEMENTS) for other components. The apps include [FFmpeg](https://ffmpeg.org) under the LGPL.
+
+- [apple/ml-sharp](https://github.com/apple/ml-sharp), the model and original code
+- [neosun100/sharp](https://github.com/neosun100/sharp), the web app this started from
+- Sample pictures, all public domain: [red fox](https://commons.wikimedia.org/wiki/File:Red_Fox_(28735336466).jpg) (U.S. Fish & Wildlife Service), [Bruce McCandless II](https://images.nasa.gov/details/S84-27562) (NASA), and [*Girl with a Pearl Earring*](https://commons.wikimedia.org/wiki/File:Meisje_met_de_parel.jpg) (Johannes Vermeer)
+
+Stereopair is an independent project. It is not affiliated with or endorsed by Apple or Reddit.
