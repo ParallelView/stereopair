@@ -10,30 +10,17 @@ import logging
 from pathlib import Path
 
 import click
-import numpy as np
 import torch
-import torch.nn.functional as F
-import torch.utils.data
 
-from sharp.models import (
-    PredictorParams,
-    RGBGaussianPredictor,
-    create_predictor,
-)
+from sharp.pipeline import load_predictor, predict_image
 from sharp.utils import io
 from sharp.utils import logging as logging_utils
-from sharp.utils.gaussians import (
-    Gaussians3D,
-    SceneMetaData,
-    save_ply,
-    unproject_gaussians,
-)
+from sharp.utils.device import can_render, default_device
+from sharp.utils.gaussians import SceneMetaData, save_ply
 
 from .render import render_gaussians
 
 LOGGER = logging.getLogger(__name__)
-
-DEFAULT_MODEL_URL = "https://ml-site.cdn-apple.com/models/sharp/sharp_2572gikvuh.pt"
 
 
 @click.command()
@@ -101,30 +88,16 @@ def predict_cli(
     LOGGER.info("Processing %d valid image files.", len(image_paths))
 
     if device == "default":
-        if torch.cuda.is_available():
-            device = "cuda"
-        elif torch.mps.is_available():
-            device = "mps"
-        else:
-            device = "cpu"
+        device = default_device().type
     LOGGER.info("Using device %s", device)
 
-    if with_rendering and device != "cuda":
-        LOGGER.warning("Can only run rendering with gsplat on CUDA. Rendering is disabled.")
+    if with_rendering and not can_render(device):
+        LOGGER.warning("Rendering requires an NVIDIA or Apple GPU. Rendering is disabled.")
         with_rendering = False
 
-    # Load or download checkpoint
-    if checkpoint_path is None:
-        LOGGER.info("No checkpoint provided. Downloading default model from %s", DEFAULT_MODEL_URL)
-        state_dict = torch.hub.load_state_dict_from_url(DEFAULT_MODEL_URL, progress=True)
-    else:
+    if checkpoint_path is not None:
         LOGGER.info("Loading checkpoint from %s", checkpoint_path)
-        state_dict = torch.load(checkpoint_path, weights_only=True)
-
-    gaussian_predictor = create_predictor(PredictorParams())
-    gaussian_predictor.load_state_dict(state_dict)
-    gaussian_predictor.eval()
-    gaussian_predictor.to(device)
+    gaussian_predictor = load_predictor(torch.device(device), checkpoint_path)
 
     output_path.mkdir(exist_ok=True, parents=True)
 
@@ -153,54 +126,3 @@ def predict_cli(
 
             metadata = SceneMetaData(intrinsics[0, 0].item(), (width, height), "linearRGB")
             render_gaussians(gaussians, metadata, output_video_path)
-
-
-@torch.no_grad()
-def predict_image(
-    predictor: RGBGaussianPredictor,
-    image: np.ndarray,
-    f_px: float,
-    device: torch.device,
-) -> Gaussians3D:
-    """Predict Gaussians from an image."""
-    internal_shape = (1536, 1536)
-
-    LOGGER.info("Running preprocessing.")
-    image_pt = torch.from_numpy(image.copy()).float().to(device).permute(2, 0, 1) / 255.0
-    _, height, width = image_pt.shape
-    disparity_factor = torch.tensor([f_px / width]).float().to(device)
-
-    image_resized_pt = F.interpolate(
-        image_pt[None],
-        size=(internal_shape[1], internal_shape[0]),
-        mode="bilinear",
-        align_corners=True,
-    )
-
-    # Predict Gaussians in the NDC space.
-    LOGGER.info("Running inference.")
-    gaussians_ndc = predictor(image_resized_pt, disparity_factor)
-
-    LOGGER.info("Running postprocessing.")
-    intrinsics = (
-        torch.tensor(
-            [
-                [f_px, 0, width / 2, 0],
-                [0, f_px, height / 2, 0],
-                [0, 0, 1, 0],
-                [0, 0, 0, 1],
-            ]
-        )
-        .float()
-        .to(device)
-    )
-    intrinsics_resized = intrinsics.clone()
-    intrinsics_resized[0] *= internal_shape[0] / width
-    intrinsics_resized[1] *= internal_shape[1] / height
-
-    # Convert Gaussians to metrics space.
-    gaussians = unproject_gaussians(
-        gaussians_ndc, torch.eye(4).to(device), intrinsics_resized, internal_shape
-    )
-
-    return gaussians

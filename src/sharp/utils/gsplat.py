@@ -9,13 +9,18 @@ from __future__ import annotations
 from pathlib import Path
 from typing import NamedTuple
 
-import gsplat
 import torch
 from torch import nn
 
 from sharp.utils import color_space as cs_utils
 from sharp.utils import io, vis
-from sharp.utils.gaussians import BackgroundColor, Gaussians3D, GaussiansWithCovariances
+from sharp.utils.device import empty_cache, translate_memory_errors
+from sharp.utils.gaussians import (
+    BackgroundColor,
+    Gaussians3D,
+    GaussiansWithCovariances,
+    compose_covariance_matrices,
+)
 
 
 class RenderingOutputs(NamedTuple):
@@ -46,7 +51,7 @@ def write_renderings(rendering: RenderingOutputs, output_folder: Path, filename:
 
 
 class GSplatRenderer(nn.Module):
-    """Module to render 3D Gaussians to images using gsplat."""
+    """Module to render 3D Gaussians to images using gsplat on CUDA or Metal on Apple GPUs."""
 
     color_space: cs_utils.ColorSpace
     background_color: BackgroundColor
@@ -117,6 +122,13 @@ class GSplatRenderer(nn.Module):
     def _rasterize_scene(
         self, gaussians, index, extrinsics, intrinsics, width, height, render_mode
     ):
+        if gaussians.mean_vectors.device.type == "mps":
+            return self._rasterize_metal(
+                gaussians, index, extrinsics, intrinsics, width, height, render_mode
+            )
+
+        import gsplat
+
         if isinstance(gaussians, GaussiansWithCovariances):
             geometry = {"quats": None, "scales": None, "covars": gaussians.covariances[index]}
         else:
@@ -138,6 +150,27 @@ class GSplatRenderer(nn.Module):
         )
         return colors, alphas
 
+    def _rasterize_metal(
+        self, gaussians, index, extrinsics, intrinsics, width, height, render_mode
+    ):
+        from sharp.utils.metal_rasterizer import rasterize
+
+        with translate_memory_errors():
+            if isinstance(gaussians, GaussiansWithCovariances):
+                covariances = gaussians.covariances[index]
+            else:
+                covariances = compose_covariance_matrices(
+                    gaussians.quaternions[index], gaussians.singular_values[index]
+                )
+            colors, depths, alphas = rasterize(
+                gaussians.mean_vectors[index], covariances, gaussians.opacities[index],
+                gaussians.colors[index], extrinsics, intrinsics[:, :3, :3], width, height,
+                self.low_pass_filter_eps,
+            )
+            if render_mode == "RGB+D":
+                colors = torch.cat([colors, depths], dim=-1)
+        return colors, alphas
+
     def _display_color(self, colors, alpha):
         rgb = self.compose_with_background(colors.permute(0, 3, 1, 2), alpha, self.background_color)
         if self.color_space == "linearRGB":
@@ -148,12 +181,12 @@ class GSplatRenderer(nn.Module):
         """Render several cameras of one scene without a depth image."""
         try:
             return self._render_rgb(gaussians, extrinsics, intrinsics, width, height)
-        except torch.cuda.OutOfMemoryError:
+        except torch.OutOfMemoryError:
             if len(extrinsics) == 1:
                 raise
 
         # Fall back to one eye at a time under memory pressure.
-        torch.cuda.empty_cache()
+        empty_cache()
         views = [
             self._render_rgb(gaussians, extrinsics[eye : eye + 1], intrinsics[eye : eye + 1], width, height)
             for eye in range(len(extrinsics))

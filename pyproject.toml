@@ -5,9 +5,10 @@ description = "Inference/Network/Model code for SHARP view synthesis model."
 readme = "README.md"
 dependencies = [
   "click",
-  "gsplat",
+  "gsplat; sys_platform != 'darwin'",
   "imageio[ffmpeg]",
   "matplotlib",
+  "mlx; sys_platform == 'darwin' and platform_machine == 'arm64'",
   "pillow-heif",
   "plyfile",
   "scipy",
@@ -15,6 +16,10 @@ dependencies = [
   "torch",
   "torchvision",
 ]
+
+[project.optional-dependencies]
+web = ["fastmcp", "flasgger", "flask", "flask-cors"]
+dev = ["pytest"]
 
 [project.scripts]
 sharp = "sharp.cli:main_cli"

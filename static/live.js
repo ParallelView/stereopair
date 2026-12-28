@@ -23,11 +23,22 @@ const previewContext = preview.getContext('2d', {alpha: false});
 const mediaDevices = navigator.mediaDevices;
 const pictureInPicture = window.documentPictureInPicture;
 let session = null;
+let layout = 'parallel';  // Shared with the Convert page. 'cross' puts the right-eye view on the left.
+
+function setLayout(value) {
+    layout = value === 'cross' ? 'cross' : 'parallel';
+    for (const button of document.getElementById('liveLayout').children) {
+        button.setAttribute('aria-pressed', button.dataset.layout === layout);
+    }
+}
 
 function setControls() {
     screenButton.disabled = Boolean(session) || !mediaDevices?.getDisplayMedia;
     cameraButton.disabled = Boolean(session) || !mediaDevices?.getUserMedia;
     stopButton.disabled = !session;
+    document.getElementById('liveEmpty').hidden = Boolean(session);
+    fpsCounter.hidden = !session;
+    preview.hidden = !session;
     floatButton.disabled = !session?.stream || Boolean(pictureInPicture?.window);
     fullscreenButton.disabled = !session?.stream || Boolean(pictureInPicture?.window);
 }
@@ -195,7 +206,13 @@ async function renderLive(current) {
                 preview.width = bitmap.width;
                 preview.height = bitmap.height;
             }
-            previewContext.drawImage(bitmap, 0, 0);
+            if (layout === 'cross') {
+                const half = bitmap.width / 2;
+                previewContext.drawImage(bitmap, half, 0, half, bitmap.height, 0, 0, half, bitmap.height);
+                previewContext.drawImage(bitmap, 0, 0, half, bitmap.height, half, 0, half, bitmap.height);
+            } else {
+                previewContext.drawImage(bitmap, 0, 0);
+            }
         } finally {
             bitmap.close();
         }
@@ -256,6 +273,14 @@ floatButton.addEventListener('click', async () => {
         statusText.textContent = error.message;
     }
 });
+
+document.getElementById('liveLayout').addEventListener('click', event => {
+    const value = event.target.dataset.layout;
+    if (!value) return;
+    setLayout(value);
+    try { localStorage.setItem('sharp-layout', value); } catch { /* Private browsing can refuse storage. */ }
+});
+try { setLayout(localStorage.getItem('sharp-layout')); } catch { setLayout('parallel'); }
 
 window.addEventListener('pagehide', () => stopCapture());
 setControls();

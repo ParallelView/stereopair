@@ -1,0 +1,77 @@
+name: Build
+
+# Tags such as v1.0.0 build both installers, test them, and prepare a draft release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || 'v0.0.0' }}
+
+jobs:
+  mac:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/cache@v4
+        with:
+          path: build/mac/ffmpeg
+          key: ffmpeg-mac-${{ hashFiles('packaging/build_ffmpeg.sh') }}
+      - run: packaging/build_mac.sh "${VERSION#v}"
+      - name: Test the app from the disk image
+        run: |
+          hdiutil attach -quiet -nobrowse -mountpoint /tmp/dmg build/*.dmg
+          ditto /tmp/dmg/Stereopair.app /tmp/Stereopair.app
+          env -i HOME="$HOME" TMPDIR="$TMPDIR" PATH=/usr/bin:/bin /tmp/Stereopair.app/Contents/MacOS/Stereopair --self-test
+      - uses: actions/upload-artifact@v4
+        with: { name: mac, path: build/*.dmg, compression-level: 0 }
+
+  windows:
+    runs-on: windows-2022
+    defaults:
+      run: { shell: pwsh }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - uses: actions/cache@v4
+        id: gsplat
+        with:
+          path: build/wheels
+          key: gsplat-windows-${{ hashFiles('packaging/build_gsplat.ps1') }}
+      - name: Build gsplat
+        if: steps.gsplat.outputs.cache-hit != 'true'
+        run: packaging/build_gsplat.ps1 build/wheels
+      - run: packaging/build_windows.ps1 -Version $env:VERSION.TrimStart('v')
+      - name: Install silently and test the installed app
+        run: |
+          $setup = (Get-ChildItem build\*-setup.exe).FullName
+          Start-Process -Wait $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART'
+          $app = "$env:LOCALAPPDATA\Programs\Stereopair"
+          $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+          & "$app\python\python.exe" -I "$app\app\desktop.py" --self-test
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Test-Path "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\Stereopair.lnk"
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: build/*-setup.exe, compression-level: 0 }
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [mac, windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { path: files, merge-multiple: true }
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          (cd files && sha256sum * > SHA256SUMS.txt)
+          gh release create "$GITHUB_REF_NAME" files/* --draft --verify-tag \
+            --title "Stereopair ${GITHUB_REF_NAME#v}" --notes-file packaging/release_notes.md

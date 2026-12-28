@@ -34,7 +34,45 @@ SHARP (Sharp Monocular View Synthesis) is an AI model from Apple Research that c
 
 ## 🚀 Quick Start
 
-### Docker
+### Apple Silicon Mac
+
+SHARP runs natively on Apple GPUs. Docker is not needed, and cannot use the Mac's GPU.
+
+```bash
+brew install uv ffmpeg
+```
+
+```bash
+./start_mac.sh
+```
+
+Open [SHARP](http://localhost:8080). The first run creates `.venv` and installs the
+dependencies. The first prediction downloads the 2.6 GB model.
+
+- [MLX](https://github.com/ml-explore/mlx) runs the model, including on the M5's GPU neural
+  accelerators, and a built-in Metal rasterizer replaces the CUDA-only `gsplat` package.
+  Xcode is not required. Without MLX, SHARP falls back to slower PyTorch (MPS).
+- VideoToolbox encodes MP4 output in hardware.
+- Only this Mac can connect by default. Set `HOST=0.0.0.0` for LAN access, and
+  `PORT` to use another port.
+- Video decoding, prediction, rendering, and encoding overlap. Keep **Frames per batch** at 1,
+  because larger batches do not run faster on a Mac.
+- **Standard** and **Mixed precision** run the same 16-bit network on a Mac, so they are equally
+  fast. Use **Draft** for the smoothest live view.
+
+Measured on an M5 Pro with 24 GB, for a 1280 × 586 stereo video at default settings:
+
+| Prediction mode | PyTorch (MPS) | MLX |
+|-----------------|---------------|-----|
+| Standard | 0.2 frames/s | 0.7 frames/s |
+| Fewer tiles | 0.8 frames/s | 0.85 frames/s |
+| Compact | 3.0 frames/s | 3.9 frames/s |
+| Draft | 5.9 frames/s | 12 frames/s |
+
+The command line works too: `.venv/bin/sharp predict -i photo.jpg -o output --render`.
+Run the tests with `uv pip install -p .venv -e ".[dev]"` and `.venv/bin/python -m pytest`.
+
+### Docker (NVIDIA)
 
 From the repository root, build and run the fork on a host with NVIDIA Container
 Toolkit configured.
@@ -68,7 +106,13 @@ Access `http://localhost:8080` for the web interface:
   Save individual outputs, download a ZIP, or use direct folder downloads.
 - Render videos and GIFs with adjustable FPS, prediction resolution, and up to
   24 frames per batch. When GPU memory runs low, SHARP retries with smaller batches.
-- Set stereo depth from 0% to 800% with 200% as the default. Stop a video or GIF
+- Stereo photos are saved as high-quality JPEG. Choose PNG (`image_format=png` in the API)
+  for lossless files, which are several times larger.
+- Set stereo depth from 0% to 800% with 200% as the default. Finished photos redraw
+  at the new depth right away. The six most recent scenes stay in memory for this.
+- Switch between **Parallel** (left-eye view on the left, also for headsets) and **Cross-eyed**
+  (views swapped). It applies to previews, downloads, and Live, including finished files.
+- View results side by side, as a wiggle, or in red/cyan for 3D glasses. Stop a video or GIF
   job to save the processed portion.
 - Open **Live Stereo** for camera or screen capture with crop, rotation, a
   floating preview on supported browsers, and an FPS counter.
@@ -99,13 +143,14 @@ Browsers allow capture over HTTP on localhost. A different device needs a truste
 HTTPS connection to the SHARP host. The capture picker uses the camera or screen
 of the device viewing the page. Screen sharing also depends on browser support.
 
-1. On Ubuntu, use `hostname -I` to find your LAN IP. Generate certificates with
+1. On Ubuntu, use `hostname -I` to find your LAN IP. On a Mac, use `ipconfig getifaddr en0`. Generate certificates with
    `python3 scripts/prepare_lan_https.py 192.168.1.50`, replacing the example IP.
 2. Copy **only** `~/sharp-lan-https/sharp-lan-ca.crt` to the client device and install
-   it as a trusted root certificate. Keep both private keys on Ubuntu. On iOS and
+   it as a trusted root certificate. Keep both private keys on the host. On iOS and
    iPadOS, also enable full trust for the certificate in
    **Settings → General → About → Certificate Trust Settings**.
-3. Rebuild the image and recreate the container with the options below. Download
+3. On a Mac, run the `./start_mac.sh` command that the script printed. With Docker,
+   rebuild the image and recreate the container with the options below. Download
    any files you want to keep before removing an existing temp-storage container.
 
 ```bash
@@ -141,6 +186,9 @@ and GIFs frame by frame. [ComfyUI installation and workflows](comfyui/README.md)
 | POST | `/api/predict` | Generate a scene, stereo image, depth comparison, or video job |
 | GET | `/api/video-jobs/{id}` | Poll video or GIF progress |
 | POST | `/api/video-jobs/{id}/stop` | Stop and save a partial result |
+| GET | `/api/scenes/{id}/stereo` | Preview a recent stereo photo at another depth |
+| POST | `/api/scenes/{id}/stereo` | Save a recent stereo photo at another depth or format |
+| POST | `/api/files/{id}.mp4/swap-eyes` | Copy a stereo video or GIF with its eye views exchanged |
 | POST | `/api/live/frame` | Render one JPEG as live side-by-side stereo |
 | GET | `/api/files/{id}.ply` | Download PLY file |
 | GET | `/api/files/{id}.mp4` | Download video |
@@ -199,6 +247,19 @@ Add to your MCP client config (e.g., Claude Desktop):
 }
 ```
 
+On an Apple Silicon Mac, run `./start_mac.sh` once, then use the full path to this folder:
+
+```json
+{
+  "mcpServers": {
+    "sharp": {
+      "command": "/path/to/sharp-parallel-view/.venv/bin/python",
+      "args": ["/path/to/sharp-parallel-view/mcp_server.py"]
+    }
+  }
+}
+```
+
 ### Available Tools
 
 | Tool | Description |
@@ -226,6 +287,7 @@ Result: PLY file saved to /tmp/sharp/output/image.ply
 | Variable | Default | Description |
 |----------|---------|-------------|
 | `PORT` | 8080 | Server port |
+| `HOST` | 0.0.0.0 (127.0.0.1 with `start_mac.sh`) | Address to listen on |
 | `GPU_IDLE_TIMEOUT` | 300 | Seconds before auto-offload |
 | `MODEL_PATH` | (bundled) | Custom model path |
 
@@ -233,7 +295,7 @@ Result: PLY file saved to /tmp/sharp/output/image.ply
 
 | Component | Minimum | Recommended |
 |-----------|---------|-------------|
-| GPU | 4GB VRAM | 8GB+ VRAM |
+| GPU | 4GB VRAM, or Apple Silicon | 8GB+ VRAM, or Apple Silicon with 24GB memory |
 | RAM | 8GB | 16GB |
 | Storage | 20GB | 30GB |
 
@@ -255,7 +317,7 @@ sharp/
 
 - **Model**: Apple SHARP (3D Gaussian Splatting)
 - **Backend**: Flask + Gunicorn
-- **GPU**: CUDA 12.4 + PyTorch
+- **GPU**: PyTorch with CUDA 12.4, or Metal on Apple Silicon
 - **Container**: NVIDIA Docker
 - **MCP**: FastMCP
 

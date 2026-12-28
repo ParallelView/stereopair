@@ -1,5 +1,7 @@
 """Shared SHARP prediction and rendering for the web app and ComfyUI."""
 
+import logging
+import os
 import re
 from contextlib import nullcontext
 from io import BytesIO
@@ -11,10 +13,15 @@ import torch
 import torch.nn.functional as F
 from PIL import Image, ImageDraw, ImageFont
 
+from sharp.models import PredictorParams, create_predictor
+from sharp.utils.device import translate_memory_errors
 from sharp.utils.gaussians import (
     Gaussians3D, GaussiansWithCovariances, SceneMetaData, apply_transform,
     transform_covariances,
 )
+from sharp.video_processing import H264_OPTIONS
+
+LOGGER = logging.getLogger(__name__)
 
 DEFAULT_MODEL_URL = "https://ml-site.cdn-apple.com/models/sharp/sharp_2572gikvuh.pt"
 STEREO_SWEEP_PERCENTAGES = (100, 300, 600, 900, 1200, 1600)
@@ -27,41 +34,79 @@ VIDEO_PREDICTION_MODES = {
 }
 
 
+def load_predictor(device: torch.device, checkpoint_path: str | Path | None = None):
+    """Load SHARP for a device, and download the default checkpoint if no path is given.
+
+    Apple GPUs use MLX, which reaches matrix hardware that PyTorch does not.
+    """
+    if checkpoint_path is None:
+        checkpoint_path = Path(torch.hub.get_dir(), "checkpoints", Path(DEFAULT_MODEL_URL).name)
+        if not checkpoint_path.exists():
+            LOGGER.info("Downloading the default model from %s", DEFAULT_MODEL_URL)
+            checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+            torch.hub.download_url_to_file(DEFAULT_MODEL_URL, str(checkpoint_path))
+    if device.type == "mps":
+        try:
+            from sharp.models.mlx_predictor import MLXPredictor
+        except ImportError:
+            LOGGER.warning("MLX is not installed. Using PyTorch, which is slower on Apple GPUs.")
+        else:
+            return MLXPredictor.from_checkpoint(checkpoint_path)
+
+    model = create_predictor(PredictorParams())
+    model.load_state_dict(torch.load(checkpoint_path, weights_only=True, map_location=device))
+    return model.eval().to(device)
+
+
+def queue_prediction(
+    model, image: np.ndarray, f_px: float, *, use_bf16=False, fewer_tiles=False,
+    prediction_size=1536,
+):
+    """Start predicting one image in the background, if the model supports it.
+
+    Pass the result to `predict_images` with the same settings.
+    """
+    if not hasattr(model, "submit"):
+        return None
+    from sharp.models.mlx_predictor import PredictionOptions
+
+    # Weights are always 16-bit here. BF16 depth only helps below full resolution.
+    options = PredictionOptions(prediction_size, not fewer_tiles, use_bf16 and prediction_size < 1536)
+    return model.submit(image, f_px / image.shape[1], options)
+
+
 @torch.no_grad()
 def predict_images(
     model, images: np.ndarray, f_px: float, device: torch.device, direct_covariances=False,
-    *, use_bf16=False, fewer_tiles=False, prediction_size=1536,
+    *, use_bf16=False, fewer_tiles=False, prediction_size=1536, queued=None,
 ) -> Gaussians3D | GaussiansWithCovariances:
-    """Predict a batch with shared source dimensions and focal length."""
-    internal_shape = (prediction_size, prediction_size)
-    image_pt = torch.from_numpy(images).to(device).permute(0, 3, 1, 2).float() / 255.0
-    count, _, height, width = image_pt.shape
-    disparity_factor = image_pt.new_full((count,), f_px / width)
+    """Predict a batch with shared source dimensions and focal length.
 
-    image_resized = F.interpolate(
-        image_pt, size=internal_shape, mode="bilinear", align_corners=True
-    )
-    precision = torch.autocast("cuda", dtype=torch.bfloat16) if use_bf16 else nullcontext()
-    if fewer_tiles:
-        encoder = model.monodepth_model.monodepth_predictor.encoder
-        previous_overlap = encoder.use_patch_overlap
-        previous_reduction = encoder.pyramid_reduction
-        encoder.use_patch_overlap = False
-        encoder.pyramid_reduction = model.internal_resolution() // prediction_size
-    try:
-        with precision:
-            gaussians_ndc = model(image_resized, disparity_factor)
-    finally:
-        if fewer_tiles:
-            encoder.use_patch_overlap = previous_overlap
-            encoder.pyramid_reduction = previous_reduction
-
-    if use_bf16:
-        gaussians_ndc = Gaussians3D(*(value.float() for value in gaussians_ndc))
+    `queued` optionally holds one `queue_prediction` result per image.
+    """
+    settings = {
+        "use_bf16": use_bf16, "fewer_tiles": fewer_tiles, "prediction_size": prediction_size,
+    }
+    _, height, width, _ = images.shape
+    if hasattr(model, "submit"):
+        # Queue what is missing, and retry predictions that failed before this call.
+        queued = [
+            queue_prediction(model, image, f_px, **settings)
+            if item is None or (item.done() and item.exception()) else item
+            for image, item in zip(images, queued or [None] * len(images))
+        ]
+        with translate_memory_errors():
+            values = torch.stack([torch.from_numpy(item.result()).to(device) for item in queued])
+        gaussians_ndc = Gaussians3D(
+            values[..., :3], values[..., 3:6], values[..., 6:10], values[..., 10:13],
+            values[..., 13],
+        )
+    else:
+        gaussians_ndc = _predict_with_torch(model, images, f_px, device, **settings)
 
     # Centered intrinsics and an identity camera give a diagonal unprojection.
     # Its analytic inverse avoids a CUDA synchronization for a 4x4 matrix solve.
-    transform = image_pt.new_tensor([
+    transform = gaussians_ndc.mean_vectors.new_tensor([
         [width / (2 * f_px), 0, 0, 0],
         [0, height / (2 * f_px), 0, 0],
         [0, 0, 1, 0],
@@ -71,8 +116,39 @@ def predict_images(
     return apply_transform(gaussians_ndc, transform)
 
 
-def predict_image(model, image: np.ndarray, f_px: float, device: torch.device) -> Gaussians3D:
-    return predict_images(model, image[None].copy(), f_px, device)
+def _predict_with_torch(model, images, f_px, device, *, use_bf16, fewer_tiles, prediction_size):
+    internal_shape = (prediction_size, prediction_size)
+    image_pt = torch.from_numpy(images).to(device).permute(0, 3, 1, 2).float() / 255.0
+    count, _, _, width = image_pt.shape
+    disparity_factor = image_pt.new_full((count,), f_px / width)
+
+    image_resized = F.interpolate(
+        image_pt, size=internal_shape, mode="bilinear", align_corners=True
+    )
+    precision = torch.autocast(device.type, dtype=torch.bfloat16) if use_bf16 else nullcontext()
+    if fewer_tiles:
+        encoder = model.monodepth_model.monodepth_predictor.encoder
+        previous_overlap = encoder.use_patch_overlap
+        previous_reduction = encoder.pyramid_reduction
+        encoder.use_patch_overlap = False
+        encoder.pyramid_reduction = model.internal_resolution() // prediction_size
+    try:
+        with translate_memory_errors(), precision:
+            gaussians_ndc = model(image_resized, disparity_factor)
+    finally:
+        if fewer_tiles:
+            encoder.use_patch_overlap = previous_overlap
+            encoder.pyramid_reduction = previous_reduction
+
+    if use_bf16:
+        gaussians_ndc = Gaussians3D(*(value.float() for value in gaussians_ndc))
+    return gaussians_ndc
+
+
+def predict_image(
+    model, image: np.ndarray, f_px: float, device: torch.device, direct_covariances=False,
+) -> Gaussians3D | GaussiansWithCovariances:
+    return predict_images(model, image[None].copy(), f_px, device, direct_covariances)
 
 
 @torch.no_grad()
@@ -82,9 +158,9 @@ def render_novel_views(
     depth_strength: float,
     stereo: bool,
     renderer,
-    *, color_only=False,
+    *, color_only=False, cross_eyed=False,
 ):
-    """Render one shifted camera, or a left-eye-first stereo pair."""
+    """Render one shifted camera, or a stereo pair with the left eye first (last if cross-eyed)."""
 
     width, height = metadata.resolution_px
     focal = metadata.focal_length_px
@@ -104,7 +180,8 @@ def render_novel_views(
         [0, 0, 0, 1],
     ])
     cameras = []
-    for eye in ((-1, 1) if stereo else (1,)):
+    pair = (1, -1) if cross_eyed else (-1, 1)
+    for eye in (pair if stereo else (1,)):
         extrinsics = torch.eye(4, device=points.device, dtype=points.dtype)
         extrinsics[0, 3] = -eye * half_baseline
         eye_intrinsics = intrinsics.clone()
@@ -202,7 +279,12 @@ def write_orbit_video(
     renderer = gsplat.GSplatRenderer(color_space=metadata.color_space)
 
     output_path.parent.mkdir(exist_ok=True, parents=True)
-    with iio.get_writer(str(output_path), fps=30) as writer:
+    options = {}
+    if os.environ.get("IMAGEIO_FFMPEG_EXE"):
+        # The desktop app's FFmpeg has hardware encoders only.
+        codec, *parameters = H264_OPTIONS[1:]
+        options = {"codec": codec, "output_params": parameters, "quality": None}
+    with iio.get_writer(str(output_path), fps=30, **options) as writer:
         for index, eye_position in enumerate(trajectory):
             if progress is not None:
                 progress(index, len(trajectory))
@@ -211,7 +293,7 @@ def write_orbit_video(
                 gaussians, info.extrinsics[None].to(device), info.intrinsics[None].to(device),
                 info.width, info.height,
             )
-            color = (rendering.color[0].permute(1, 2, 0) * 255).to(torch.uint8)
+            color = (rendering.color[0].permute(1, 2, 0).clamp(0, 1) * 255).to(torch.uint8)
             writer.append_data(color.cpu().numpy())
     if progress is not None:
         progress(len(trajectory), len(trajectory))

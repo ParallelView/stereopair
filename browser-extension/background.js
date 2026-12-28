@@ -9,18 +9,18 @@ function safeName(value, fallback) {
 
 async function queueBatch(result, senderUrl) {
     if (!senderUrl || !/^https?:\/\//.test(senderUrl) || result.origin !== new URL(senderUrl).origin) {
-        throw new Error('Open a completed SHARP photo batch first.');
+        throw new Error('Open a completed Stereopair photo batch first.');
     }
     const files = JSON.parse(result.files);
     if (!Array.isArray(files) || !files.length || !files.every(file =>
-        file && /^[a-f0-9]{8}\.(png|ply|mp4|gif)$/.test(file.filename) && typeof file.source_name === 'string')) {
-        throw new Error('The SHARP batch has an invalid download list.');
+        file && /^[a-f0-9]{8}\.(jpg|png|ply|mp4|gif)$/.test(file.filename) && typeof file.source_name === 'string')) {
+        throw new Error('The Stereopair batch has an invalid download list.');
     }
 
     const date = new Date();
     const day = [date.getFullYear(), date.getMonth() + 1, date.getDate()]
         .map(part => String(part).padStart(2, '0')).join('-');
-    const folder = `SharpExtracts/${safeName(result.folder, 'SHARP')} - ${day}`;
+    const folder = `Stereopair/${safeName(result.folder, 'Photos')} - ${day}`;
     const results = await Promise.allSettled(files.map(file => {
         const extension = file.filename.slice(file.filename.lastIndexOf('.'));
         const source = safeName(file.source_name.replace(/\.[^.]+$/, ''), 'Output');

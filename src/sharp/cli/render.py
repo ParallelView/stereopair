@@ -15,6 +15,7 @@ import torch.utils.data
 
 from sharp.utils import camera, gsplat, io
 from sharp.utils import logging as logging_utils
+from sharp.utils.device import can_render, default_device
 from sharp.utils.gaussians import Gaussians3D, SceneMetaData, load_ply
 
 LOGGER = logging.getLogger(__name__)
@@ -40,8 +41,8 @@ def render_cli(input_path: Path, output_path: Path, verbose: bool):
     """Predict Gaussians from input images."""
     logging_utils.configure(logging.DEBUG if verbose else logging.INFO)
 
-    if not torch.cuda.is_available():
-        LOGGER.error("Rendering a checkpoint requires CUDA.")
+    if not can_render():
+        LOGGER.error("Rendering a checkpoint requires an NVIDIA or Apple GPU.")
         exit(1)
 
     output_path.mkdir(exist_ok=True, parents=True)
@@ -80,10 +81,11 @@ def render_gaussians(
     if params is None:
         params = camera.TrajectoryParams()
 
-    if not torch.cuda.is_available():
-        raise RuntimeError("Rendering a checkpoint requires CUDA.")
+    if not can_render():
+        raise RuntimeError("Rendering a checkpoint requires an NVIDIA or Apple GPU.")
 
-    device = torch.device("cuda")
+    device = default_device()
+    gaussians = gaussians.to(device)
 
     intrinsics = torch.tensor(
         [
@@ -108,13 +110,13 @@ def render_gaussians(
     for _, eye_position in enumerate(trajectory):
         camera_info = camera_model.compute(eye_position)
         rendering_output = renderer(
-            gaussians.to(device),
+            gaussians,
             extrinsics=camera_info.extrinsics[None].to(device),
             intrinsics=camera_info.intrinsics[None].to(device),
             image_width=camera_info.width,
             image_height=camera_info.height,
         )
-        color = (rendering_output.color[0].permute(1, 2, 0) * 255.0).to(dtype=torch.uint8)
+        color = (rendering_output.color[0].permute(1, 2, 0).clamp(0, 1) * 255.0).to(dtype=torch.uint8)
         depth = rendering_output.depth[0]
         video_writer.add_frame(color, depth)
     video_writer.close()

@@ -2,787 +2,157 @@
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SHARP - 3D Gaussian Splat Generator</title>
-    <style>
-        :root { --bg: #0a0a0a; --card: #151515; --border: #2a2a2a; --text: #e0e0e0; --accent: #4a9eff; }
-        * { box-sizing: border-box; margin: 0; padding: 0; }
-        body { font-family: -apple-system, BlinkMacSystemFont, sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; }
-        .container { max-width: 1400px; margin: 0 auto; padding: 20px; }
-        header { text-align: center; padding: 20px 0; border-bottom: 1px solid var(--border); margin-bottom: 20px; }
-        h1 { font-size: 2em; margin-bottom: 8px; }
-        .subtitle { color: #888; font-size: 14px; }
-        .controls { display: flex; justify-content: flex-end; gap: 10px; margin-bottom: 15px; }
-        select, button { padding: 8px 14px; border: 1px solid var(--border); border-radius: 6px; background: var(--card); color: var(--text); cursor: pointer; font-size: 13px; }
-        .main-grid { display: grid; grid-template-columns: 350px 1fr; gap: 20px; min-height: 70vh; }
-        @media (max-width: 900px) { .main-grid { grid-template-columns: 1fr; } }
-        .panel { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px; }
-        .panel h3 { margin-bottom: 15px; color: var(--accent); font-size: 15px; }
-        .upload-zone { border: 2px dashed var(--border); border-radius: 8px; padding: 40px 15px; text-align: center; cursor: pointer; transition: all 0.3s; margin-bottom: 15px; }
-        .upload-zone:hover, .upload-zone.dragover { border-color: var(--accent); background: rgba(74,158,255,0.05); }
-        .upload-zone input { display: none; }
-        .upload-zone p { font-size: 13px; color: #888; }
-        .preview-img { max-width: 100%; max-height: 200px; border-radius: 8px; margin-top: 10px; display: none; }
-        .btn { display: block; width: 100%; padding: 12px; background: var(--accent); color: white; border: none; border-radius: 8px; font-size: 14px; cursor: pointer; margin-top: 15px; }
-        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
-        #savePhotoFolder[hidden] { display: none; }
-        .btn-secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
-        .progress-bar { height: 4px; background: var(--border); border-radius: 2px; overflow: hidden; margin: 12px 0; display: none; }
-        .progress-bar .fill { height: 100%; background: var(--accent); width: 0%; transition: width 0.3s; }
-        .status { text-align: center; color: #888; font-size: 13px; min-height: 20px; }
-        
-        .viewer-container { 
-            position: relative; 
-            background: #000; 
-            border-radius: 8px; 
-            overflow: hidden; 
-            min-height: 500px; 
-            display: flex; 
-            align-items: center; 
-            justify-content: center; 
-        }
-        .frame-hint { margin: 8px 0; font-size: 13px; }
-        .output-toggle { display: flex; align-items: center; gap: 8px; margin: 12px 0; }
-        .stereo-depth { margin: 12px 0; }
-        .stereo-depth label { display: flex; justify-content: space-between; }
-        .stereo-depth input { width: 100%; margin: 6px 0 0; accent-color: var(--accent); }
-        #result-stereo { display: none; max-width: 100%; max-height: 80vh; object-fit: contain; }
-        #result-video {
-            width: 100%;
-            height: 100%;
-            object-fit: contain;
-            display: none;
-            border-radius: 8px;
-        }
-        .viewer-placeholder { 
-            color: #555; 
-            text-align: center; 
-            position: absolute;
-            top: 50%;
-            left: 50%;
-            transform: translate(-50%, -50%);
-        }
-        .viewer-placeholder p { margin: 10px 0; font-size: 13px; }
-        .viewer-placeholder .icon { font-size: 48px; margin-bottom: 10px; }
-        
-        .gpu-bar { display: flex; align-items: center; gap: 10px; margin-top: 15px; padding-top: 15px; border-top: 1px solid var(--border); font-size: 12px; }
-        .gpu-dot { width: 8px; height: 8px; border-radius: 50%; background: #555; }
-        .gpu-dot.active { background: #4caf50; }
-        .download-section { margin-top: 15px; padding-top: 15px; border-top: 1px solid var(--border); display: none; }
-        .download-btns { display: flex; gap: 8px; }
-        .download-btns .btn { flex: 1; margin-top: 0; padding: 10px; font-size: 12px; }
-        .info-text { font-size: 11px; color: #666; margin-top: 8px; }
-        footer { text-align: center; padding: 20px; color: #555; font-size: 12px; margin-top: 20px; }
-        footer a { color: var(--accent); text-decoration: none; }
-        
-        .loader { 
-            width: 50px; 
-            height: 50px; 
-            border: 3px solid var(--border); 
-            border-top-color: var(--accent); 
-            border-radius: 50%; 
-            animation: spin 1s linear infinite; 
-        }
-        @keyframes spin { to { transform: rotate(360deg); } }
-        
-        .processing-info {
-            margin-top: 15px;
-            font-size: 12px;
-            color: #888;
-        }
-    </style>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Stereopair</title>
+    <link rel="stylesheet" href="/static/studio.css">
+    <link rel="icon" href="/static/icon.png">
+    <script src="/static/studio.js" defer></script>
 </head>
 <body>
-    <div class="container">
-        <header>
-            <h1>🎯 SHARP</h1>
-            <p class="subtitle" data-i18n="subtitle">Sharp Monocular View Synthesis - Generate Interactive 3D from Single Image</p>
-        </header>
-        <div class="controls">
-            <a href="/live" style="align-self:center;color:var(--accent)">Live Stereo</a>
-            <select id="language" onchange="setLanguage(this.value)">
+<div class="app" id="app">
+    <header class="top">
+        <div class="mark"><i></i>Stereopair</div>
+        <nav>
+            <a href="/" aria-current="page" data-i18n="convert_page">Convert</a>
+            <a href="/live" data-i18n="live_page">Live</a>
+        </nav>
+        <div class="end">
+            <span class="dot" id="gpuDot"></span><span class="text" id="gpuText"></span>
+            <button class="btn small" id="release" type="button" data-i18n="release">Free memory</button>
+            <select id="language" aria-label="Language / 语言">
                 <option value="en">English</option>
                 <option value="zh-CN">简体中文</option>
             </select>
         </div>
-        <div class="main-grid">
-            <div class="left-panel">
-                <div class="panel">
-                    <h3>📤 <span data-i18n="upload">Upload Image or Video</span></h3>
-                    <div class="upload-zone" id="dropZone" onclick="if (!document.getElementById('fileInput').disabled) document.getElementById('fileInput').click()">
-                        <input type="file" id="fileInput" accept="image/*,video/*,.heic,.mov,.mkv,.avi,.m4v,.wmv,.mpg,.mpeg,.ogv,.3gp,.ts,.m2ts,.mts" multiple onchange="handleFiles(this.files); this.value = ''">
-                        <p data-i18n="upload_hint">Click or drag an image or video here</p>
-                    </div>
-                    <input id="folderInput" type="file" webkitdirectory multiple hidden
-                           onchange="handleFolder(this.files); this.value = ''">
-                    <button id="folderButton" type="button" class="btn btn-secondary"
-                            onclick="document.getElementById('folderInput').click()"
-                            data-i18n="select_folder">Select media folder</button>
-                    <p class="frame-hint" id="selectionSummary" hidden></p>
-                    <img id="previewImage" class="preview-img" alt="">
-                    <video id="previewVideo" class="preview-img" controls muted playsinline preload="metadata"></video>
-                    <div id="videoSettings" class="stereo-depth" hidden>
-                        <label for="videoOutputFormat">
-                            <span data-i18n="video_format">Output format</span>
-                            <select id="videoOutputFormat">
-                                <option value="auto" data-i18n="format_auto">Auto</option>
-                                <option value="mp4" data-i18n="format_mp4">MP4 (with audio)</option>
-                                <option value="gif" data-i18n="format_gif">GIF (optimized, silent)</option>
-                            </select>
-                        </label>
-                        <label for="outputFps">
-                            <span data-i18n="output_fps">Output FPS</span>
-                            <select id="outputFps">
-                                <option value="source" data-i18n="source_fps">Source rate</option>
-                                <option value="60">60</option>
-                                <option value="30">30</option>
-                                <option value="24">24</option>
-                                <option value="20" selected>20</option>
-                                <option value="15">15</option>
-                                <option value="12">12</option>
-                                <option value="8">8</option>
-                                <option value="6">6</option>
-                                <option value="3">3</option>
-                                <option value="1">1</option>
-                            </select>
-                        </label>
-                        <p class="frame-hint" data-i18n="fps_hint">Lower FPS renders fewer frames and keeps the clip near its original duration.</p>
-                        <label class="output-toggle" for="batchSize">
-                            <span data-i18n="batch_size">Frames per batch</span>
-                            <select id="batchSize">
-                                <option value="1" selected>1</option>
-                                <option value="2">2</option>
-                                <option value="3">3</option>
-                                <option value="4">4</option>
-                                <option value="5">5</option>
-                                <option value="6">6</option>
-                                <option value="7">7</option>
-                                <option value="8">8</option>
-                                <option value="9">9</option>
-                                <option value="10">10</option>
-                                <option value="11">11</option>
-                                <option value="12">12</option>
-                                <option value="13">13</option>
-                                <option value="14">14</option>
-                                <option value="15">15</option>
-                                <option value="16">16</option>
-                                <option value="17">17</option>
-                                <option value="18">18</option>
-                                <option value="19">19</option>
-                                <option value="20">20</option>
-                                <option value="21">21</option>
-                                <option value="22">22</option>
-                                <option value="23">23</option>
-                                <option value="24">24</option>
-                            </select>
-                        </label>
-                        <label class="output-toggle" for="predictionMode">
-                            <span data-i18n="prediction_mode">Prediction</span>
-                            <select id="predictionMode">
-                                <option value="standard" data-i18n="prediction_standard">Standard</option>
-                                <option value="mixed" data-i18n="prediction_mixed">Mixed precision (BF16)</option>
-                                <option value="fewer_tiles" data-i18n="prediction_fewer_tiles">Fewer tiles (may show seams)</option>
-                                <option value="compact" data-i18n="prediction_compact">Compact (768 px)</option>
-                                <option value="draft" data-i18n="prediction_draft">Draft (384 px)</option>
-                            </select>
-                        </label>
-                        <label class="output-toggle">
-                            <input id="gpuFastMode" type="checkbox" checked>
-                            <span data-i18n="gpu_fast_mode">Fast GPU rendering (uses more VRAM)</span>
-                        </label>
-                    </div>
-                    <label class="output-toggle">
-                        <input id="stereoToggle" type="checkbox" checked onchange="updateOutputMode()">
-                        <span data-i18n="stereo_mode">Side-by-side stereo (parallel view)</span>
-                    </label>
-                    <div class="stereo-depth" id="stereoDepth" hidden>
-                        <label for="depthStrength">
-                            <span data-i18n="depth_strength">Stereo depth</span>
-                            <output id="depthValue" for="depthStrength">200%</output>
-                        </label>
-                        <input id="depthStrength" type="range" min="0" max="800" step="5" value="200"
-                               aria-valuetext="200%" oninput="updateDepthValue()">
-                    </div>
-                    <button class="btn" id="processBtn" onclick="processImage()" disabled data-i18n="generate">Generate 3D Scene</button>
-                    <button class="btn btn-secondary" id="stopVideo" hidden data-i18n="stop_video">Stop and save video</button>
-                    <div class="progress-bar" id="progressBar"><div class="fill" id="progressFill"></div></div>
-                    <p class="status" id="statusText" role="status"></p>
-                    <ul id="photoResults" hidden></ul>
-                    <form id="photoArchive" action="/api/files/archive" method="post" hidden>
-                        <input id="photoArchiveFiles" type="hidden" name="files">
-                        <input id="photoArchiveFolder" type="hidden" name="folder_name">
-                        <button id="savePhotoFolder" class="btn btn-secondary" type="button" hidden
-                                onclick="savePhotoResults()" data-i18n="save_folder">Save to folder</button>
-                        <button class="btn btn-secondary" type="submit" data-i18n="download_all">Download all (ZIP)</button>
-                    </form>
-                    <div class="download-section" id="downloadSection">
-                        <div class="download-btns">
-                            <button class="btn btn-secondary" id="downloadVideo">🎬 Video</button>
-                            <button class="btn btn-secondary" id="downloadPly">📦 PLY</button>
-                            <button class="btn btn-secondary" id="downloadStereo" data-i18n="download_stereo">Download PNG</button>
-                        </div>
-                        <p id="plyInfo" class="info-text" data-i18n="ply_info">PLY: 3D Gaussian Splat file for viewers</p>
-                    </div>
-                </div>
-                <div class="panel" style="margin-top:15px">
-                    <h3>🎮 <span data-i18n="gpu">GPU Status</span></h3>
-                    <div class="gpu-bar">
-                        <div class="gpu-dot" id="gpuDot"></div>
-                        <span id="gpuText">Idle</span>
-                        <button class="btn-secondary" style="margin-left:auto;padding:5px 10px" onclick="offloadGPU()" data-i18n="release">Release</button>
-                    </div>
-                </div>
-            </div>
-            <div class="panel viewer-panel">
-                <h3>🌐 <span data-i18n="viewer">3D Preview</span></h3>
-                <div class="viewer-container" id="viewerContainer">
-                    <video id="result-video" controls loop muted playsinline></video>
-                    <img id="result-stereo" alt="Parallel-view stereo pair, left eye first">
-                    <div class="viewer-placeholder" id="viewerPlaceholder">
-                        <div class="icon">📷</div>
-                        <p data-i18n="viewer_hint">Upload an image or video to generate a result.</p>
-                    </div>
-                </div>
-            </div>
+    </header>
+
+    <section class="files" id="files" aria-labelledby="filesTitle" hidden>
+        <div class="head">
+            <h2 id="filesTitle"></h2>
+            <button class="btn small" id="addMore" type="button" data-i18n="add">Add</button>
+            <button class="btn small" id="clearFiles" type="button" data-i18n="clear">Clear</button>
         </div>
-        <footer>
-            <p>SHARP - Apple Research | <a href="/docs">API Docs</a> | <a href="https://github.com/apple/ml-sharp" target="_blank">GitHub</a></p>
-        </footer>
-    </div>
+        <ul id="fileList"></ul>
+        <!-- The browser extension adds a button here and reads these fields. Keep the photoArchive and statusText ids. -->
+        <form class="foot" id="photoArchive" action="/api/files/archive" method="post" hidden>
+            <input type="hidden" name="files" id="photoArchiveFiles">
+            <input type="hidden" name="folder_name" id="photoArchiveFolder">
+            <button class="btn" id="downloadAll" type="button" data-i18n="download_all">Download all (ZIP)</button>
+            <button class="btn" id="saveFolder" type="button" data-i18n="save_folder" hidden>Save to folder</button>
+        </form>
+    </section>
 
-    <script>
-        const i18n = {
-            en: { 
-                subtitle: "Sharp Monocular View Synthesis - Generate Interactive 3D from Single Image", 
-                upload: "Upload Image or Video",
-                upload_hint: "Click or drag an image or video here",
-                generate: "Generate 3D Scene", 
-                viewer: "3D Preview", 
-                viewer_hint: "Upload an image or video to generate a result.",
-                gpu: "GPU Status", 
-                release: "Release", 
-                ply_info: "PLY: 3D Gaussian Splat file for viewers", 
-                processing: "Generating output…",
-                completed: "Done",
-                stop_video: "Stop and save video",
-                stopping_video: "Finishing the current batch and saving…",
-                stopped_video: "Stopped. Partial video ready to download.",
-                stereo_mode: "Side-by-side stereo (parallel view)",
-                depth_strength: "Stereo depth",
-                stereo_generate: "Generate Stereo Image",
-                stereo_viewer: "Parallel-view Stereo",
-                download_stereo: "Download PNG",
-                output_fps: "Output FPS",
-                video_format: "Output format",
-                format_auto: "Auto",
-                format_mp4: "MP4 (with audio)",
-                format_gif: "GIF (optimized, silent)",
-                source_fps: "Source rate",
-                fps_hint: "Lower FPS renders fewer frames and keeps the clip near its original duration.",
-                generate_video: "Generate Video",
-                generate_stereo_video: "Generate Stereo Video",
-                frames_done: "Frames rendered",
-                batch_size: "Frames per batch",
-                prediction_mode: "Prediction",
-                prediction_standard: "Standard",
-                prediction_mixed: "Mixed precision (BF16)",
-                prediction_fewer_tiles: "Fewer tiles (may show seams)",
-                prediction_compact: "Compact (768 px)",
-                prediction_draft: "Draft (384 px)",
-                bf16_unavailable: "BF16 is unavailable on this GPU. Using FP32.",
-                gpu_fast_mode: "Fast GPU rendering (uses more VRAM)",
-                gpu_fast_fallback: "Switched to CPU decomposition when GPU memory ran low.",
-                batch_fallback: "Reduced batch size to {size} due to low GPU memory.",
-                ply_only: "Your PLY is ready to download.",
-                photos_selected: "{count} files selected",
-                photo_progress: "Processing file {current} of {total}",
-                photo_summary: "{done} of {total} files completed",
-                preview_result: "Preview",
-                download_all: "Download all (ZIP)",
-                save_folder: "Save to folder",
-                saving_folder: "Saving files to {folder}…",
-                saved_folder: "Saved {count} of {total} files to {folder}.",
-                select_folder: "Select media folder",
-                empty_folder: "No photos, videos, or GIFs found in this folder.",
-                video_selection: "Choose multiple photos or one video at a time."
-            },
-            "zh-CN": { 
-                subtitle: "单目视图合成 - 从单张图片生成交互式3D场景", 
-                upload: "上传图片或视频",
-                upload_hint: "点击或拖拽图片或视频到此处",
-                generate: "生成 3D 场景", 
-                viewer: "3D 预览", 
-                viewer_hint: "上传图片或视频以生成结果。",
-                gpu: "GPU 状态", 
-                release: "释放", 
-                ply_info: "PLY: 3D高斯点云文件，可用于查看器", 
-                processing: "正在生成结果…",
-                completed: "完成",
-                stop_video: "停止并保存视频",
-                stopping_video: "正在完成当前批次并保存…",
-                stopped_video: "已停止，可以下载已生成的视频。",
-                stereo_mode: "并排立体图（平行观看）",
-                depth_strength: "立体深度",
-                stereo_generate: "生成并排立体图",
-                stereo_viewer: "并排立体图",
-                download_stereo: "下载 PNG",
-                output_fps: "输出帧率",
-                video_format: "输出格式",
-                format_auto: "自动",
-                format_mp4: "MP4（含音频）",
-                format_gif: "GIF（优化、无声）",
-                source_fps: "原始帧率",
-                fps_hint: "降低帧率可以减少渲染帧数，视频时长基本保持不变。",
-                generate_video: "生成视频",
-                generate_stereo_video: "生成立体视频",
-                frames_done: "已渲染帧数",
-                batch_size: "每批帧数",
-                prediction_mode: "预测模式",
-                prediction_standard: "标准",
-                prediction_mixed: "混合精度（BF16）",
-                prediction_fewer_tiles: "减少分块（可能出现接缝）",
-                prediction_compact: "精简（768 像素）",
-                prediction_draft: "草稿（384 像素）",
-                bf16_unavailable: "此 GPU 不支持 BF16，已使用 FP32。",
-                gpu_fast_mode: "快速 GPU 渲染（使用更多显存）",
-                gpu_fast_fallback: "显存不足时已切换为 CPU 分解。",
-                batch_fallback: "显存不足，已将每批帧数降低到 {size}。",
-                ply_only: "PLY 文件已可下载。",
-                photos_selected: "已选择 {count} 个文件",
-                photo_progress: "正在处理第 {current} 个文件，共 {total} 个",
-                photo_summary: "已完成 {done} 个文件，共 {total} 个",
-                preview_result: "预览",
-                download_all: "全部下载（ZIP）",
-                save_folder: "保存到文件夹",
-                saving_folder: "正在将文件保存到 {folder}…",
-                saved_folder: "已将 {count} / {total} 个文件保存到 {folder}。",
-                select_folder: "选择媒体文件夹",
-                empty_folder: "此文件夹中没有照片、视频或 GIF。",
-                video_selection: "请选择多张照片或单个视频。"
-            }
-        };
+    <main class="stage" id="stage">
+        <div class="picture" id="picture">
+            <div class="empty" id="empty">
+                <div class="eyes" aria-hidden="true"></div>
+                <h1 data-i18n="empty_title">Drop photos or videos here</h1>
+                <p data-i18n="empty_hint">Stereopair works out the depth of each picture and draws a view for each eye.</p>
+                <div class="acts">
+                    <button class="btn main" id="chooseFiles" type="button" data-i18n="choose_files">Choose files</button>
+                    <button class="btn" id="chooseFolder" type="button" data-i18n="choose_folder">Choose folder</button>
+                </div>
+            </div>
+            <img id="sourceImage" alt="" hidden>
+            <video id="sourceVideo" controls muted playsinline preload="metadata" hidden></video>
+            <img id="resultImage" alt="" hidden>
+            <video id="resultVideo" controls loop muted playsinline hidden></video>
+            <canvas id="view" role="img" hidden></canvas>
+            <div class="note" id="stageNote" hidden></div>
+            <div class="compare" id="compare" hidden></div>
+            <div class="work" id="work" hidden><p id="workText"></p><div class="bar" id="workBar"><i></i></div></div>
+        </div>
+        <div class="tools">
+            <div class="seg" id="modes" role="group" data-i18n-label="view_as" hidden></div>
+            <button class="btn small" id="fullscreen" type="button" data-i18n="fullscreen" hidden>Full screen</button>
+        </div>
+    </main>
 
-        let currentLang = localStorage.getItem('lang') || 'en';
-        let selectedFiles = [];
-        let selectedFolder = "";
-        let selectedVideo = false;
-        let inputPreviewUrl = null;
-        const videoExtension = /\.(mp4|mov|m4v|webm|mkv|avi|mpeg|mpg|wmv|ogv|3gp|ts|m2ts|mts)$/i;
-        const isGif = file => file.type === 'image/gif' || /\.gif$/i.test(file.name);
-        const isVideoMedia = file => isGif(file) || file.type.startsWith('video/') || videoExtension.test(file.name);
-
-        function updateOutputMode() {
-            const stereo = document.getElementById('stereoToggle').checked;
-            document.getElementById('stereoDepth').hidden = !stereo;
-            const labels = i18n[currentLang];
-            const imageLabel = stereo ? labels.stereo_generate : labels.generate;
-            const videoLabel = stereo ? labels.generate_stereo_video : labels.generate_video;
-            document.getElementById('processBtn').textContent = selectedVideo && !selectedFolder ? videoLabel : imageLabel;
-        }
-
-        function updateDepthValue() {
-            const depth = document.getElementById('depthStrength');
-            const value = depth.value + '%';
-            document.getElementById('depthValue').value = value;
-            depth.setAttribute('aria-valuetext', value);
-        }
-
-        function setLanguage(lang) {
-            currentLang = lang;
-            localStorage.setItem('lang', lang);
-            document.querySelectorAll('[data-i18n]').forEach(el => {
-                const key = el.getAttribute('data-i18n');
-                if (i18n[lang] && i18n[lang][key]) el.textContent = i18n[lang][key];
-            });
-            updateOutputMode();
-        }
-
-        document.addEventListener('DOMContentLoaded', () => {
-            setLanguage(currentLang);
-            document.getElementById('language').value = currentLang;
-            refreshGPU();
-            
-            const dz = document.getElementById('dropZone');
-            dz.addEventListener('dragover', e => { e.preventDefault(); dz.classList.add('dragover'); });
-            dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
-            dz.addEventListener('drop', e => { 
-                e.preventDefault(); 
-                dz.classList.remove('dragover'); 
-                if (e.dataTransfer.files.length) handleFiles(e.dataTransfer.files);
-            });
-        });
-
-        function resetResult() {
-            const video = document.getElementById('result-video');
-            video.pause();
-            video.removeAttribute('src');
-            video.load();
-            video.style.display = 'none';
-            const stereo = document.getElementById('result-stereo');
-            stereo.removeAttribute('src');
-            stereo.style.display = 'none';
-            document.getElementById('downloadSection').style.display = 'none';
-            document.getElementById('viewerPlaceholder').style.display = 'block';
-            document.getElementById('progressBar').style.display = 'none';
-            document.getElementById('statusText').textContent = '';
-            const results = document.getElementById('photoResults');
-            results.replaceChildren();
-            results.hidden = true;
-            document.getElementById('photoArchive').hidden = true;
-            document.getElementById('photoArchiveFiles').value = '';
-        }
-
-        function handleFolder(files) {
-            if (!files.length) return;
-            const folder = files[0].webkitRelativePath.split('/')[0];
-            const media = Array.from(files).filter(file => isVideoMedia(file) ||
-                file.type.startsWith('image/') || /\.(jpe?g|png|webp|bmp|tiff?|heic|heif|avif)$/i.test(file.name));
-            if (!media.length) {
-                document.getElementById('statusText').textContent = i18n[currentLang].empty_folder;
-                return;
-            }
-            handleFiles(media, folder);
-        }
-
-        function handleFiles(files, folder = "") {
-            const queue = Array.from(files);
-            if (!queue.length || document.getElementById('fileInput').disabled) return;
-            const hasVideo = queue.some(isVideoMedia);
-            if (!folder && hasVideo && queue.length > 1) {
-                document.getElementById('statusText').textContent = i18n[currentLang].video_selection;
-                return;
-            }
-            selectedFiles = queue;
-            selectedFolder = folder;
-            const [file] = queue;
-            const summary = document.getElementById('selectionSummary');
-            summary.hidden = !folder && queue.length === 1;
-            summary.textContent = (folder ? folder + ' · ' : '') + i18n[currentLang].photos_selected.replace('{count}', queue.length);
-            const img = document.getElementById('previewImage');
-            const video = document.getElementById('previewVideo');
-            video.pause();
-            video.removeAttribute('src');
-            video.load();
-            img.removeAttribute('src');
-            if (inputPreviewUrl) URL.revokeObjectURL(inputPreviewUrl);
-
-            selectedVideo = hasVideo;
-            const useVideoPreview = isVideoMedia(file) && !isGif(file);
-            inputPreviewUrl = URL.createObjectURL(file);
-            (useVideoPreview ? video : img).src = inputPreviewUrl;
-            img.style.display = useVideoPreview ? 'none' : 'block';
-            video.style.display = useVideoPreview ? 'block' : 'none';
-            document.getElementById('videoSettings').hidden = !selectedVideo;
-            updateOutputMode();
-            document.getElementById('processBtn').disabled = false;
-            resetResult();
-            document.getElementById('viewerPlaceholder').textContent = i18n[currentLang].viewer_hint;
-        }
-
-        function downloadUrl(url, filename) {
-            const download = new URL(url, window.location.href);
-            download.searchParams.set('source_name', filename);
-            return download.href;
-        }
-
-        function updateDownload(id, url, filename) {
-            const button = document.getElementById(id);
-            button.style.display = url ? '' : 'none';
-            button.onclick = url ? () => { window.location.href = downloadUrl(url, filename); } : null;
-        }
-
-        function safeDiskName(name) {
-            return name.replace(/[<>:"/\\|?*\u0000-\u001f\u007f]/g, '_').trim().replace(/[. ]+$/, '');
-        }
-
-        async function createBatchDirectory(root, label) {
-            let name = label;
-            for (let number = 2; ; number += 1) {
-                try {
-                    await root.getDirectoryHandle(name);
-                } catch (error) {
-                    if (error.name === 'NotFoundError') return root.getDirectoryHandle(name, {create: true});
-                    if (error.name !== 'TypeMismatchError') throw error;
-                }
-                name = label + ' (' + number + ')';
-            }
-        }
-
-        async function savePhotoResults() {
-            const button = document.getElementById('savePhotoFolder');
-            const status = document.getElementById('statusText');
-            const files = JSON.parse(document.getElementById('photoArchiveFiles').value);
-            const label = safeDiskName(document.getElementById('photoArchiveFolder').value) || 'SHARP';
-            const now = new Date();
-            const pad = value => String(value).padStart(2, '0');
-            const date = [now.getFullYear(), pad(now.getMonth() + 1), pad(now.getDate())].join('-');
-            button.disabled = true;
-            try {
-                const parent = await window.showDirectoryPicker({mode: 'readwrite', startIn: 'downloads', id: 'sharp-exports'});
-                const root = parent.name === 'SharpExtracts'
-                    ? parent : await parent.getDirectoryHandle('SharpExtracts', {create: true});
-                const destination = await createBatchDirectory(root, label + ' - ' + date);
-                status.textContent = i18n[currentLang].saving_folder.replace('{folder}', destination.name);
-                const usedNames = new Set();
-                let saved = 0;
-                for (const file of files) {
-                    const extension = file.filename.slice(file.filename.lastIndexOf('.'));
-                    const stem = safeDiskName(file.source_name.replace(/\.[^.]+$/, '')) || 'Output';
-                    const base = stem + ' - Stereo';
-                    let name = base + extension;
-                    for (let number = 2; usedNames.has(name.toLowerCase()); number += 1) {
-                        name = base + ' (' + number + ')' + extension;
-                    }
-                    usedNames.add(name.toLowerCase());
-                    try {
-                        const response = await fetch('/api/files/' + encodeURIComponent(file.filename));
-                        if (!response.ok || !response.body) continue;
-                        const handle = await destination.getFileHandle(name, {create: true});
-                        const writable = await handle.createWritable();
-                        await response.body.pipeTo(writable);
-                        saved += 1;
-                    } catch (error) {
-                        console.warn('Could not save ' + name, error);
-                    }
-                }
-                status.textContent = i18n[currentLang].saved_folder
-                    .replace('{count}', saved).replace('{total}', files.length)
-                    .replace('{folder}', 'SharpExtracts/' + destination.name);
-            } catch (error) {
-                if (error.name !== 'AbortError') status.textContent = 'Error: ' + error.message;
-            } finally {
-                button.disabled = false;
-            }
-        }
-
-        async function waitForVideo(statusUrl, fill, status, index = 0, totalFiles = 1, prefix = "") {
-            while (true) {
-                await new Promise(resolve => setTimeout(resolve, 1500));
-                const response = await fetch(statusUrl, { cache: 'no-store' });
-                const job = await response.json();
-                if (!response.ok || job.state === 'error') {
-                    throw new Error(job.error || response.statusText);
-                }
-                if (job.state === 'done') return job;
-                const total = job.estimated_frames;
-                const done = job.frames_done;
-                if (total) fill.style.width = (index + Math.min(0.98, done / total)) / totalFiles * 100 + '%';
-                const count = total ? done + ' / ' + Math.max(done, total) : done;
-                status.textContent = prefix + i18n[currentLang].frames_done + ' ' + count;
-                if (job.batch_fallback) status.textContent += ' · ' + i18n[currentLang].batch_fallback.replace('{size}', job.batch_fallback);
-                if (job.gpu_fast_fallback) status.textContent += ' · ' + i18n[currentLang].gpu_fast_fallback;
-                if (job.bf16_unavailable) status.textContent += ' · ' + i18n[currentLang].bf16_unavailable;
-            }
-        }
-
-        async function waitForMediaJob(statusUrl, fill, status, index, totalFiles, prefix) {
-            const stop = document.getElementById('stopVideo');
-            stop.hidden = stop.disabled = false;
-            stop.onclick = async () => {
-                stop.disabled = true;
-                try {
-                    const reply = await fetch(statusUrl + '/stop', {method: 'POST'});
-                    if (!reply.ok && reply.status !== 409) throw new Error(reply.statusText);
-                    if (reply.ok) stop.textContent = i18n[currentLang].stopping_video;
-                } catch (error) {
-                    stop.disabled = false;
-                    status.textContent = 'Error: ' + error.message;
-                }
-            };
-            try {
-                return await waitForVideo(statusUrl, fill, status, index, totalFiles, prefix);
-            } finally {
-                stop.hidden = true;
-                stop.onclick = null;
-                stop.textContent = i18n[currentLang].stop_video;
-            }
-        }
-
-        function showResult(data) {
-            const stereo = document.getElementById('result-stereo');
-            const video = document.getElementById('result-video');
-            const placeholder = document.getElementById('viewerPlaceholder');
-            const gifUrl = data.video_url?.endsWith('.gif') ? data.video_url : null;
-            const imageUrl = data.stereo_url || gifUrl;
-            stereo.style.display = imageUrl ? 'block' : 'none';
-            video.style.display = data.video_url && !gifUrl ? 'block' : 'none';
-            if (imageUrl) stereo.src = imageUrl;
-            video.pause();
-            if (data.video_url && !gifUrl) {
-                video.src = data.video_url;
-                video.play().catch(() => {});
-            } else {
-                video.removeAttribute('src');
-                video.load();
-            }
-            placeholder.style.display = data.stereo_url || data.video_url ? 'none' : 'block';
-            placeholder.textContent = i18n[currentLang].ply_only;
-        }
-
-        async function processPhotos(formData, status, fill) {
-            const results = document.getElementById('photoResults');
-            const downloads = [];
-            const total = selectedFiles.length;
-            let completed = 0;
-            results.hidden = false;
-            fill.style.width = '0%';
-            for (const [index, file] of selectedFiles.entries()) {
-                const progress = i18n[currentLang].photo_progress
-                    .replace('{current}', index + 1).replace('{total}', total);
-                status.textContent = progress;
-                const row = document.createElement('li');
-                row.textContent = file.name;
-                results.append(row);
-                try {
-                    formData.set('file', file);
-                    const response = await fetch('/api/predict', { method: 'POST', body: formData });
-                    let data = await response.json();
-                    if (!response.ok) throw new Error(data.error || response.statusText);
-                    if (response.status === 202) {
-                        data = await waitForMediaJob(data.status_url, fill, status, index, total, progress + ' · ');
-                    }
-                    if (data.stopped) row.append(' · ' + i18n[currentLang].stopped_video);
-                    const clipLabel = data.video_url?.endsWith('.gif') ? 'GIF' : 'MP4';
-                    for (const [label, url] of [['PNG', data.stereo_url], ['PLY', data.ply_url], [clipLabel, data.video_url]]) {
-                        if (!url) continue;
-                        const link = document.createElement('a');
-                        link.href = downloadUrl(url, file.name);
-                        link.download = '';
-                        link.textContent = label;
-                        row.append(' · ', link);
-                        downloads.push({filename: new URL(url, window.location.href).pathname.split('/').pop(),
-                                        source_name: file.name});
-                    }
-                    if (data.stereo_url || data.video_url) {
-                        const preview = document.createElement('button');
-                        preview.type = 'button';
-                        preview.textContent = i18n[currentLang].preview_result;
-                        preview.onclick = () => showResult(data);
-                        row.append(' · ', preview);
-                    }
-                    showResult(data);
-                    completed += 1;
-                } catch (error) {
-                    row.append(' · ' + error.message);
-                }
-                fill.style.width = (index + 1) / total * 100 + '%';
-            }
-            status.textContent = i18n[currentLang].photo_summary
-                .replace('{done}', completed).replace('{total}', total);
-            if (downloads.length) {
-                document.getElementById('photoArchiveFiles').value = JSON.stringify(downloads);
-                document.getElementById('photoArchiveFolder').value = selectedFolder;
-                document.getElementById('savePhotoFolder').hidden = typeof window.showDirectoryPicker !== 'function';
-                document.getElementById('photoArchive').hidden = false;
-            }
-            if (!completed) document.getElementById('viewerPlaceholder').textContent = status.textContent;
-        }
-
-        async function processImage() {
-            if (!selectedFiles.length) return;
-
-            const btn = document.getElementById('processBtn');
-            const input = document.getElementById('fileInput');
-            const toggle = document.getElementById('stereoToggle');
-            const depth = document.getElementById('depthStrength');
-            const preview = document.getElementById('previewVideo');
-            const fps = document.getElementById('outputFps');
-            const videoFormat = document.getElementById('videoOutputFormat');
-            const batch = document.getElementById('batchSize');
-            const prediction = document.getElementById('predictionMode');
-            const gpuFastMode = document.getElementById('gpuFastMode');
-            const stop = document.getElementById('stopVideo');
-            const progress = document.getElementById('progressBar');
-            const fill = document.getElementById('progressFill');
-            const status = document.getElementById('statusText');
-            const placeholder = document.getElementById('viewerPlaceholder');
-            const title = document.querySelector('.viewer-panel h3 span');
-            const isStereo = toggle.checked;
-
-            resetResult();
-            btn.disabled = input.disabled = toggle.disabled = depth.disabled = fps.disabled = videoFormat.disabled = true;
-            batch.disabled = gpuFastMode.disabled = prediction.disabled = true;
-            document.getElementById('folderButton').disabled = true;
-            preview.pause();
-            progress.style.display = 'block';
-            fill.style.width = '20%';
-            title.dataset.i18n = isStereo ? 'stereo_viewer' : 'viewer';
-            title.textContent = i18n[currentLang][title.dataset.i18n];
-            status.textContent = i18n[currentLang].processing;
-            placeholder.textContent = i18n[currentLang].processing;
-
-            const formData = new FormData();
-            formData.append('file', selectedFiles[0]);
-            formData.append('output_mode', isStereo ? 'stereo' : 'scene');
-            if (isStereo) formData.append('depth_strength', String(depth.valueAsNumber / 100));
-            if (selectedVideo) {
-                formData.append('output_fps', fps.value);
-                formData.append('output_format', videoFormat.value);
-                formData.append('batch_size', batch.value);
-                formData.append('prediction_mode', prediction.value);
-                formData.append('gpu_fast_mode', String(gpuFastMode.checked));
-            }
-
-            try {
-                if (selectedFolder || selectedFiles.length > 1) {
-                    await processPhotos(formData, status, fill);
-                    refreshGPU();
-                    return;
-                }
-                const response = await fetch('/api/predict', { method: 'POST', body: formData });
-                let data = await response.json();
-                if (!response.ok) throw new Error(data.error || response.statusText);
-                if (response.status === 202) {
-                    fill.style.width = '0%';
-                    const statusUrl = data.status_url;
-                    data = await waitForMediaJob(statusUrl, fill, status);
-                }
-
-                showResult(data);
-
-                const filename = selectedFiles[0].name;
-                updateDownload('downloadPly', data.ply_url, filename);
-                document.getElementById('downloadVideo').textContent =
-                    data.video_url?.endsWith('.gif') ? 'GIF' : 'MP4';
-                updateDownload('downloadVideo', data.video_url, filename);
-                updateDownload('downloadStereo', data.stereo_url, filename);
-                document.getElementById('plyInfo').hidden = !data.ply_url;
-                document.getElementById('downloadSection').style.display = 'block';
-                fill.style.width = '100%';
-                status.textContent = i18n[currentLang][data.stopped ? 'stopped_video' : 'completed'];
-                if (data.batch_fallback) status.textContent += ' · ' + i18n[currentLang].batch_fallback.replace('{size}', data.batch_fallback);
-                if (data.gpu_fast_fallback) status.textContent += ' · ' + i18n[currentLang].gpu_fast_fallback;
-                if (data.bf16_unavailable) status.textContent += ' · ' + i18n[currentLang].bf16_unavailable;
-                refreshGPU();
-            } catch (error) {
-                status.textContent = 'Error: ' + error.message;
-                placeholder.textContent = status.textContent;
-                fill.style.width = '0%';
-            } finally {
-                document.getElementById('folderButton').disabled = false;
-                stop.hidden = true;
-                stop.onclick = null;
-                stop.textContent = i18n[currentLang].stop_video;
-                btn.disabled = input.disabled = toggle.disabled = depth.disabled = fps.disabled = videoFormat.disabled = false;
-                batch.disabled = gpuFastMode.disabled = prediction.disabled = false;
-            }
-        }
-
-        async function refreshGPU() {
-            try {
-                const res = await fetch('/api/gpu/status');
-                const data = await res.json();
-                document.getElementById('gpuDot').classList.toggle('active', data.model_loaded);
-                document.getElementById('gpuText').textContent = data.model_loaded 
-                    ? `Loaded (${Math.round(data.gpu_memory_allocated_mb || 0)} MB)` 
-                    : 'Idle';
-            } catch (e) {}
-        }
-
-        async function offloadGPU() {
-            await fetch('/api/gpu/offload', { method: 'POST' });
-            refreshGPU();
-        }
-    </script>
+    <aside class="side" data-i18n-label="settings">
+        <div class="scroll">
+            <section class="group">
+                <div class="row">
+                    <h2 data-i18n="output">Output</h2>
+                    <div class="seg" id="output" role="group" data-i18n-label="output">
+                        <button type="button" data-output="stereo" data-i18n="stereo">Stereo</button>
+                        <button type="button" data-output="scene" id="sceneOutput">3D scene</button>
+                    </div>
+                </div>
+                <p class="hint" id="outputHint"></p>
+            </section>
+            <section class="group" id="layoutGroup">
+                <div class="row">
+                    <h2 data-i18n="layout">Viewing</h2>
+                    <div class="seg" id="layout" role="group" data-i18n-label="layout">
+                        <button type="button" data-layout="parallel" data-i18n="parallel">Parallel</button>
+                        <button type="button" data-layout="cross" data-i18n="cross">Cross-eyed</button>
+                    </div>
+                </div>
+                <p class="hint" id="layoutHint"></p>
+            </section>
+            <section class="group" id="depthGroup">
+                <div class="row"><h2><label for="depth" data-i18n="depth">Depth</label></h2><output class="value" id="depthValue" for="depth">200%</output></div>
+                <input id="depth" type="range" min="0" max="800" step="5" value="200">
+                <div class="steps" id="depthSteps"></div>
+                <button class="link" id="depthAll" type="button" data-i18n="depth_all" hidden>Use this depth for all files</button>
+            </section>
+            <section class="group" id="photoGroup">
+                <div class="row">
+                    <label for="imageFormat" data-i18n="photo_format">Photo format</label>
+                    <select id="imageFormat">
+                        <option value="jpeg" data-i18n="format_jpeg">JPEG, smaller</option>
+                        <option value="png" data-i18n="format_png">PNG, lossless</option>
+                    </select>
+                </div>
+            </section>
+            <section class="group" id="videoGroup">
+                <h2 data-i18n="video">Video</h2>
+                <div class="row">
+                    <label for="predictionMode" data-i18n="quality">Quality</label>
+                    <select id="predictionMode">
+                        <option value="standard" data-i18n="q_standard">Standard, best</option>
+                        <option value="mixed" data-i18n="q_mixed">Mixed precision (BF16)</option>
+                        <option value="fewer_tiles" data-i18n="q_fewer">Fewer tiles, may show seams</option>
+                        <option value="compact" data-i18n="q_compact">Compact, faster</option>
+                        <option value="draft" data-i18n="q_draft">Draft, fastest</option>
+                    </select>
+                </div>
+                <div class="row">
+                    <label for="outputFps" data-i18n="fps">Frame rate</label>
+                    <select id="outputFps"></select>
+                </div>
+                <div class="row">
+                    <label for="videoFormat" data-i18n="video_format">Format</label>
+                    <select id="videoFormat">
+                        <option value="auto" data-i18n="format_auto">Same as source</option>
+                        <option value="mp4" data-i18n="format_mp4">MP4, with audio</option>
+                        <option value="gif" data-i18n="format_gif">GIF, silent</option>
+                    </select>
+                </div>
+                <p class="hint" data-i18n="fps_hint">A lower frame rate finishes sooner. The clip keeps its length.</p>
+                <details>
+                    <summary data-i18n="advanced">Advanced</summary>
+                    <div class="row" style="margin-top:12px">
+                        <label for="batchSize" data-i18n="batch">Frames per batch</label>
+                        <select id="batchSize"></select>
+                    </div>
+                    <label class="row" style="margin-top:12px">
+                        <span data-i18n="fast_gpu">Fast GPU rendering, uses more memory</span>
+                        <input id="gpuFastMode" type="checkbox" checked>
+                    </label>
+                </details>
+            </section>
+        </div>
+        <div class="actions">
+            <p id="statusText" role="status"></p>
+            <button class="btn main" id="convert" type="button" disabled>Convert</button>
+            <button class="btn" id="stop" type="button" hidden>Stop</button>
+            <div class="pair" id="downloads"></div>
+            <button class="btn" id="compareButton" type="button" data-i18n="compare" hidden>Compare depths</button>
+        </div>
+    </aside>
+</div>
+<input type="file" id="fileInput" hidden multiple accept="image/*,video/*,.heic,.heif,.avif,.mov,.mkv,.avi,.m4v,.wmv,.mpg,.mpeg,.ogv,.3gp,.ts,.m2ts,.mts">
+<input type="file" id="folderInput" hidden multiple webkitdirectory>
 </body>
 </html>

@@ -1,0 +1,17 @@
+# What the desktop apps use from pyproject.toml. MLX and gsplat are added by the build scripts.
+# Recreate the pinned lists with packaging/lock.sh.
+click
+flasgger
+flask
+flask-cors
+imageio
+imageio-ffmpeg
+matplotlib
+numpy
+pillow
+pillow-heif
+plyfile
+scipy
+timm
+torch
+torchvision

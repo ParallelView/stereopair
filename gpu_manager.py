@@ -9,6 +9,8 @@ from typing import Callable, Optional
 
 import torch
 
+from sharp.utils.device import default_device, empty_cache, memory_status, synchronize
+
 LOGGER = logging.getLogger(__name__)
 
 
@@ -25,11 +27,7 @@ class GPUManager:
         self._stop_monitor = False
 
     def _detect_device(self) -> torch.device:
-        if torch.cuda.is_available():
-            return torch.device("cuda")
-        elif hasattr(torch, "mps") and torch.mps.is_available():
-            return torch.device("mps")
-        return torch.device("cpu")
+        return default_device()
 
     def get_model(self, load_func: Callable) -> torch.nn.Module:
         """Get model, loading if necessary."""
@@ -60,12 +58,13 @@ class GPUManager:
     def _offload_internal(self):
         """Internal offload without lock."""
         if self.model:
+            if hasattr(self.model, "close"):
+                self.model.close()
             del self.model
             self.model = None
         gc.collect()
-        if torch.cuda.is_available():
-            torch.cuda.empty_cache()
-            torch.cuda.synchronize()
+        synchronize()
+        empty_cache()
 
     def force_offload(self):
         """Force offload model from GPU."""
@@ -80,9 +79,7 @@ class GPUManager:
             "device": str(self.device) if self.device else None,
             "idle_timeout": self.idle_timeout,
         }
-        if torch.cuda.is_available():
-            status["gpu_memory_allocated_mb"] = round(torch.cuda.memory_allocated() / 1024**2, 2)
-            status["gpu_memory_reserved_mb"] = round(torch.cuda.memory_reserved() / 1024**2, 2)
+        status.update(memory_status())
         return status
 
 

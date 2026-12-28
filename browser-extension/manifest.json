@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "SHARP Folder Downloads",
-  "version": "1.2.0",
-  "description": "Save a completed SHARP photo batch directly to a Downloads subfolder.",
+  "name": "Stereopair Folder Downloads",
+  "version": "1.2.1",
+  "description": "Save a completed Stereopair photo batch directly to a Downloads subfolder.",
   "permissions": [
     "activeTab",
     "scripting",
@@ -10,7 +10,7 @@
     "storage"
   ],
   "action": {
-    "default_title": "Save SHARP batch to folder",
+    "default_title": "Save Stereopair batch to folder",
     "default_popup": "popup.html"
   },
   "background": {

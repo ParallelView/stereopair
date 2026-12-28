@@ -6,12 +6,12 @@ const statusText = document.getElementById('status');
 
 async function configurePopup() {
     const [tab] = await extensionApi.tabs.query({active: true, currentWindow: true});
-    if (!tab?.id || !/^https?:\/\//.test(tab.url || '')) throw new Error('Open the SHARP upload page first.');
+    if (!tab?.id || !/^https?:\/\//.test(tab.url || '')) throw new Error('Open the Stereopair upload page first.');
     const [{result}] = await extensionApi.scripting.executeScript({
         target: {tabId: tab.id},
         func: () => Boolean(document.getElementById('photoArchive')),
     });
-    if (!result) throw new Error('Open the SHARP upload page first.');
+    if (!result) throw new Error('Open the Stereopair upload page first.');
 
     const url = new URL(tab.url);
     const match = url.protocol + '//' + url.hostname + '/*';
@@ -34,7 +34,7 @@ async function configurePopup() {
             }
             await extensionApi.storage.local.set({[key]: true});
             await extensionApi.scripting.executeScript({target: {tabId: tab.id}, files: ['content.js']});
-            statusText.textContent = 'Enabled. Download folder will appear on this SHARP address.';
+            statusText.textContent = 'Enabled. Download folder will appear on this Stereopair address.';
         } catch (error) {
             statusText.textContent = error.message;
         } finally {

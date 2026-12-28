@@ -5,7 +5,9 @@ import argparse
 import ipaddress
 import os
 import secrets
+import shlex
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -56,7 +58,10 @@ def prepare_certificates(directory, address):
         openssl("x509", "-req", "-in", csr, "-CA", root_cert, "-CAkey", root_key,
                 "-set_serial", "0x" + secrets.token_hex(16), "-days", "365", "-sha256",
                 "-extfile", extensions, "-out", cert)
-        openssl("verify", "-CAfile", root_cert, "-purpose", "sslserver", "-verify_ip", address, cert)
+        # macOS ships LibreSSL, whose verify command cannot check an IP address.
+        version = subprocess.run(["openssl", "version"], check=True, capture_output=True, text=True)
+        check_ip = () if version.stdout.startswith("LibreSSL") else ("-verify_ip", address)
+        openssl("verify", "-CAfile", root_cert, "-purpose", "sslserver", *check_ip, cert)
         server_dir.mkdir(mode=0o700, exist_ok=True)
         key.chmod(0o600)
         key.replace(server_dir / key.name)
@@ -66,7 +71,7 @@ def prepare_certificates(directory, address):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("address", type=ipaddress.ip_address, help="Ubuntu host IP as seen by the capture device")
+    parser.add_argument("address", type=ipaddress.ip_address, help="SHARP host IP as seen by the capture device")
     parser.add_argument("--directory", type=Path, default=Path.home() / "sharp-lan-https")
     args = parser.parse_args()
     if getattr(args.address, "scope_id", None):
@@ -84,7 +89,12 @@ def main():
 
     host = f"[{args.address}]" if args.address.version == 6 else str(args.address)
     print(f"Trust this CA certificate on the capture device: {ca}")
-    print(f"Mount this read-only directory in the Docker container: {server}")
+    if sys.platform == "darwin":
+        print("Start SHARP with HTTPS for LAN devices:")
+        print(f"  HOST=0.0.0.0 SHARP_TLS_CERT={shlex.quote(str(server / 'server.crt'))} "
+              f"SHARP_TLS_KEY={shlex.quote(str(server / 'server.key'))} ./start_mac.sh")
+    else:
+        print(f"Mount this read-only directory in the Docker container: {server}")
     print(f"Open https://{host}:8080/live after enabling HTTPS.")
 
 

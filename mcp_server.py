@@ -7,14 +7,12 @@ from pathlib import Path
 from typing import Optional
 
 import torch
-import torch.nn.functional as F
-import numpy as np
 from fastmcp import FastMCP
 
 from gpu_manager import gpu_manager
-from sharp.models import PredictorParams, create_predictor
+from sharp.pipeline import load_predictor, predict_image
 from sharp.utils import io as sharp_io
-from sharp.utils.gaussians import save_ply, unproject_gaussians
+from sharp.utils.gaussians import save_ply
 
 logging.basicConfig(level=logging.INFO)
 LOGGER = logging.getLogger(__name__)
@@ -28,44 +26,7 @@ OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 def load_model(device: torch.device):
     """Load SHARP model."""
-    if MODEL_PATH and Path(MODEL_PATH).exists():
-        state_dict = torch.load(MODEL_PATH, weights_only=True, map_location=device)
-    else:
-        url = "https://ml-site.cdn-apple.com/models/sharp/sharp_2572gikvuh.pt"
-        state_dict = torch.hub.load_state_dict_from_url(url, progress=True, map_location=device)
-    
-    model = create_predictor(PredictorParams())
-    model.load_state_dict(state_dict)
-    model.eval()
-    model.to(device)
-    return model
-
-
-@torch.no_grad()
-def _predict_image(model, image: np.ndarray, f_px: float, device: torch.device):
-    """Internal prediction function."""
-    internal_shape = (1536, 1536)
-    image_pt = torch.from_numpy(image.copy()).float().to(device).permute(2, 0, 1) / 255.0
-    _, height, width = image_pt.shape
-    disparity_factor = torch.tensor([f_px / width]).float().to(device)
-
-    image_resized = F.interpolate(
-        image_pt[None], size=internal_shape, mode="bilinear", align_corners=True
-    )
-    gaussians_ndc = model(image_resized, disparity_factor)
-
-    intrinsics = torch.tensor([
-        [f_px, 0, width / 2, 0],
-        [0, f_px, height / 2, 0],
-        [0, 0, 1, 0],
-        [0, 0, 0, 1],
-    ]).float().to(device)
-    
-    intrinsics_resized = intrinsics.clone()
-    intrinsics_resized[0] *= internal_shape[0] / width
-    intrinsics_resized[1] *= internal_shape[1] / height
-
-    return unproject_gaussians(gaussians_ndc, torch.eye(4).to(device), intrinsics_resized, internal_shape)
+    return load_predictor(device, MODEL_PATH if MODEL_PATH and Path(MODEL_PATH).exists() else None)
 
 
 @mcp.tool()
@@ -92,7 +53,7 @@ def predict(file_path: str, output_path: Optional[str] = None) -> dict:
         # Get model and predict
         model = gpu_manager.get_model(load_model)
         device = gpu_manager.device
-        gaussians = _predict_image(model, image, f_px, device)
+        gaussians = predict_image(model, image, f_px, device)
         
         # Save result
         if output_path:
@@ -153,7 +114,7 @@ def batch_predict(input_dir: str, output_dir: Optional[str] = None) -> dict:
             try:
                 image, _, f_px = sharp_io.load_rgb(img_path)
                 height, width = image.shape[:2]
-                gaussians = _predict_image(model, image, f_px, device)
+                gaussians = predict_image(model, image, f_px, device)
                 
                 out_path = out_dir / f"{img_path.stem}.ply"
                 save_ply(gaussians, f_px, (height, width), out_path)

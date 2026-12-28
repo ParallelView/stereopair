@@ -8,29 +8,31 @@ import re
 import tempfile
 import time
 import uuid
+from collections import OrderedDict
 from io import BytesIO
 from pathlib import Path
 from threading import Event, Lock, Thread
 from zipfile import ZipFile
-
-from werkzeug.serving import WSGIRequestHandler
 
 import numpy as np
 import torch
 from flask import Flask, Response, jsonify, render_template, request, send_file, send_from_directory
 from flask_cors import CORS
 from flasgger import Swagger
-from PIL import Image
+from PIL import Image, UnidentifiedImageError
+from werkzeug.serving import WSGIRequestHandler, make_server
 
 from gpu_manager import gpu_manager
-from sharp.models import PredictorParams, create_predictor
 from sharp.utils import io as sharp_io
 from sharp.pipeline import (
-    DEFAULT_MODEL_URL, VIDEO_PREDICTION_MODES, parse_sweep_depths,
-    predict_image, predict_images, render_novel_views, write_orbit_video, write_stereo_sweep,
+    VIDEO_PREDICTION_MODES, load_predictor, parse_sweep_depths, predict_image, predict_images,
+    queue_prediction, render_novel_views, write_orbit_video, write_stereo_sweep,
+)
+from sharp.utils.device import (
+    PredictionTimer, can_render, default_device, empty_cache, supports_bf16,
 )
 from sharp.utils.gaussians import Gaussians3D, SceneMetaData, save_ply
-from sharp.video_processing import VIDEO_EXTENSIONS, extract_video_frame, process_video
+from sharp.video_processing import VIDEO_EXTENSIONS, extract_video_frame, process_video, swap_eyes
 
 logging.basicConfig(level=logging.INFO)
 LOGGER = logging.getLogger(__name__)
@@ -47,23 +49,31 @@ swagger_config = {
 }
 swagger_template = {
     "info": {
-        "title": "SHARP API",
-        "description": "Sharp Monocular View Synthesis API",
+        "title": "Stereopair API",
+        "description": "Turn photos and videos into stereo pairs with Apple's SHARP model",
         "version": "1.0.0",
     }
 }
 Swagger(app, config=swagger_config, template=swagger_template)
 
 MODEL_PATH = os.environ.get("MODEL_PATH", None)
-OUTPUT_DIR = Path("/tmp/sharp/output")
+OUTPUT_DIR = Path(os.environ.get("OUTPUT_DIR", "/tmp/sharp/output"))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 OUTPUT_RETENTION_SECONDS = int(os.environ.get("OUTPUT_RETENTION_SECONDS", "86400"))
 if OUTPUT_RETENTION_SECONDS <= 0:
     raise ValueError("OUTPUT_RETENTION_SECONDS must be a positive number of seconds.")
-WEB_RESULT_NAME = re.compile(r"[0-9a-f]{8}\.(?:ply|png|mp4|gif)")
+WEB_RESULT_NAME = re.compile(r"[0-9a-f]{8}\.(?:ply|jpg|png|mp4|gif)")
 WEB_STAGING_NAME = re.compile(r"[0-9a-f]{8}\.(?:upload|partial)")
+# Full-resolution chroma keeps colored edges aligned between the eyes.
+STEREO_JPEG_OPTIONS = {"format": "JPEG", "quality": 95, "subsampling": 0}
+JPEG_MAX_SIDE = 65500
 PREDICTION_LOCK = Lock()
 VIDEO_JOB_LOCK = Lock()
+# Recent photo predictions stay in system memory (about 75 MB each) so that a new stereo depth
+# needs only a redraw. Use these with PREDICTION_LOCK held.
+RECENT_SCENES = 6
+recent_scenes = OrderedDict()
+PREVIEW_MAX_SIDE = 1600
 LIVE_MAX_SIDE = 1280
 LIVE_MAX_BYTES = 1024 * 1024
 video_job = {}
@@ -103,26 +113,55 @@ def maintain_output_retention():
 
 def load_model(device: torch.device):
     """Load SHARP model."""
-    if MODEL_PATH and Path(MODEL_PATH).exists():
-        state_dict = torch.load(MODEL_PATH, weights_only=True, map_location=device)
-    else:
-        state_dict = torch.hub.load_state_dict_from_url(
-            DEFAULT_MODEL_URL, progress=True, map_location=device
-        )
-    
-    model = create_predictor(PredictorParams())
-    model.load_state_dict(state_dict)
-    model.eval()
-    model.to(device)
-    return model
+    return load_predictor(device, MODEL_PATH if MODEL_PATH and Path(MODEL_PATH).exists() else None)
 
 
-def render_stereo(gaussians, metadata, output_path, depth_strength):
+def render_stereo(gaussians, metadata, output_path, depth_strength, image_format, cross_eyed=False):
     from sharp.utils.gsplat import GSplatRenderer
 
     renderer = GSplatRenderer(color_space=metadata.color_space)
-    views = render_novel_views(gaussians, metadata, depth_strength, True, renderer)
-    Image.fromarray(views).save(output_path, format="PNG")
+    views = render_novel_views(gaussians, metadata, depth_strength, True, renderer,
+                               cross_eyed=cross_eyed)
+    options = STEREO_JPEG_OPTIONS if image_format == "jpg" else {"format": "PNG"}
+    Image.fromarray(views).save(output_path, **options)
+
+
+def remember_scene(task_id, gaussians, metadata):
+    recent_scenes[task_id] = (type(gaussians)(*(value.cpu() for value in gaussians)), metadata)
+    while len(recent_scenes) > RECENT_SCENES:
+        recent_scenes.popitem(last=False)
+
+
+def save_stereo(task_id, gaussians, metadata, depth_strength, image_format, cross_eyed=False):
+    """Write the task's stereo photo, replacing an earlier depth, format, or layout."""
+    width, height = metadata.resolution_px
+    fits_jpeg = max(2 * width, height) <= JPEG_MAX_SIDE
+    extension = "jpg" if image_format != "png" and fits_jpeg else "png"
+    staged_path = OUTPUT_DIR / f"{task_id}.partial"
+    try:
+        render_stereo(gaussians, metadata, staged_path, depth_strength, extension, cross_eyed)
+        staged_path.replace(OUTPUT_DIR / f"{task_id}.{extension}")
+    finally:
+        staged_path.unlink(missing_ok=True)
+    (OUTPUT_DIR / f"{task_id}.{'png' if extension == 'jpg' else 'jpg'}").unlink(missing_ok=True)
+    return stereo_result(task_id, extension)
+
+
+def parse_layout(value):
+    """Return whether the right-eye view comes first."""
+    if value not in {"parallel", "cross"}:
+        raise ValueError("Choose the parallel or cross view layout.")
+    return value == "cross"
+
+
+def parse_depth_strength(value):
+    try:
+        depth_strength = float(value)
+    except ValueError:
+        depth_strength = -1
+    if not 0 <= depth_strength <= 8:
+        raise ValueError("Stereo depth must be a number between 0 and 8.")
+    return depth_strength
 
 
 def stereo_sweep_archive(gaussians, metadata, depths):
@@ -147,7 +186,7 @@ def video_result(task_id, output_format="mp4"):
 
 
 def run_video_job(task_id, upload, fps, stereo, depth_strength, batch_size, gpu_fast_mode,
-                  prediction_mode, stop_event, output_format):
+                  prediction_mode, stop_event, output_format, cross_eyed=False):
     def progress(done, total):
         video_job.update(frames_done=done, estimated_frames=total)
 
@@ -158,34 +197,47 @@ def run_video_job(task_id, upload, fps, stereo, depth_strength, batch_size, gpu_
         renderer = GSplatRenderer(color_space="linearRGB")
         prediction_seconds = render_seconds = 0.0
         prediction_size, overlapping_tiles, patch_count = VIDEO_PREDICTION_MODES[prediction_mode]
-        use_bf16 = prediction_mode != "standard" and torch.cuda.is_bf16_supported(
-            including_emulation=False
-        )
+        use_bf16 = prediction_mode != "standard" and supports_bf16()
         video_job["bf16_unavailable"] = prediction_mode != "standard" and not use_bf16
-        prediction_start = torch.cuda.Event(enable_timing=True)
-        prediction_end = torch.cuda.Event(enable_timing=True)
+        settings = {
+            "use_bf16": use_bf16, "fewer_tiles": not overlapping_tiles,
+            "prediction_size": prediction_size,
+        }
+        # The Metal renderer uses covariances, so decomposing them first would only waste time.
+        gpu_fast_mode = gpu_fast_mode or default_device().type == "mps"
+        prediction_timer = PredictionTimer()
+
+        def queue_frame(frame, width, height):
+            image = np.frombuffer(frame, dtype=np.uint8).reshape(height, width, 3)
+            focal = sharp_io.convert_focallength(width, height)
+            return image, queue_prediction(
+                gpu_manager.get_model(load_model), image, focal, **settings
+            )
 
         def render_frames(frames, width, height):
             nonlocal prediction_seconds, render_seconds
-            images = np.stack([np.frombuffer(frame, dtype=np.uint8) for frame in frames])
-            images = images.reshape(len(frames), height, width, 3)
+            images, queued = zip(*frames)
             focal = sharp_io.convert_focallength(width, height)
             model = gpu_manager.get_model(load_model)
             start = time.perf_counter()
-            prediction_start.record()
+            prediction_timer.start()
             gaussians = predict_images(
-                model, images, focal, gpu_manager.device, gpu_fast_mode,
-                use_bf16=use_bf16, fewer_tiles=not overlapping_tiles, prediction_size=prediction_size,
+                model, np.stack(images), focal, gpu_manager.device, gpu_fast_mode,
+                queued=queued, **settings,
             )
-            prediction_end.record()
+            prediction_timer.stop()
             metadata = SceneMetaData(focal, (width, height), "linearRGB")
             outputs = []
             for index in range(len(frames)):
                 scene = type(gaussians)(*(values[index:index + 1] for values in gaussians))
-                views = render_novel_views(scene, metadata, depth_strength, stereo, renderer)
+                views = render_novel_views(
+                    scene, metadata, depth_strength, stereo, renderer, color_only=gpu_fast_mode,
+                    cross_eyed=cross_eyed,
+                )
                 outputs.append(views.tobytes())
             # Returning the final view to CPU also completes the prediction events.
-            predicted = prediction_start.elapsed_time(prediction_end) / 1000
+            # Queued predictions overlap rendering, so only the remaining wait counts here.
+            predicted = prediction_timer.seconds()
             prediction_seconds += predicted
             render_seconds += max(0.0, time.perf_counter() - start - predicted)
             return outputs
@@ -195,11 +247,11 @@ def run_video_job(task_id, upload, fps, stereo, depth_strength, batch_size, gpu_
             if gpu_fast_mode:
                 try:
                     return render_frames([frame], width, height)[0]
-                except torch.cuda.OutOfMemoryError:
+                except torch.OutOfMemoryError:
                     gpu_fast_mode = False
                     video_job["gpu_fast_fallback"] = True
                     LOGGER.info("Video %s: switching to CPU covariance decomposition", task_id)
-                torch.cuda.empty_cache()
+                empty_cache()
             return render_frames([frame], width, height)[0]
 
         def render_batch(frames, width, height):
@@ -214,24 +266,26 @@ def run_video_job(task_id, upload, fps, stereo, depth_strength, batch_size, gpu_
                     continue
                 try:
                     outputs.extend(render_frames(chunk, width, height))
-                except torch.cuda.OutOfMemoryError:
-                    batch_size = len(chunk) - 1
+                except torch.OutOfMemoryError:
+                    # Failed attempts are slow on Metal, so reach a working size in fewer steps.
+                    on_metal = gpu_manager.device.type == "mps"
+                    batch_size = len(chunk) // 2 if on_metal else len(chunk) - 1
                     video_job["batch_fallback"] = batch_size
                     LOGGER.info("Video %s: batch ran out of GPU memory; retrying at size %d", task_id, batch_size)
                 else:
                     offset += len(chunk)
                     continue
                 # Clear memory after the failed batch's traceback is released.
-                torch.cuda.empty_cache()
+                empty_cache()
             return outputs
 
         with PREDICTION_LOCK:
             start = time.perf_counter()
-            # Keep the model loaded and return its unused render buffers to CUDA for NVENC.
+            # Keep the model loaded and return its unused render buffers for the hardware video encoder.
             frames, stopped = process_video(
-                upload, staged_path, fps, stereo, render_batch, progress, torch.cuda.empty_cache,
+                upload, staged_path, fps, stereo, render_batch, progress, empty_cache,
                 get_batch_size=lambda: batch_size, stop_requested=stop_event.is_set,
-                output_format=output_format,
+                output_format=output_format, prepare_frame=queue_frame,
             )
             LOGGER.info(
                 "Video %s: %d frames in %.2fs (%.2fs/frame prediction, %.2fs/frame view rendering) "
@@ -242,6 +296,7 @@ def run_video_job(task_id, upload, fps, stereo, depth_strength, batch_size, gpu_
                 batch_size, "direct GPU covariances" if gpu_fast_mode else "CPU covariance decomposition",
             )
         staged_path.replace(OUTPUT_DIR / f"{task_id}.{output_format}")
+        empty_cache()
         video_job.update(state="done", stopped=stopped, **video_result(task_id, output_format))
     except Exception as exc:
         LOGGER.exception("Video rendering failed")
@@ -277,9 +332,44 @@ def stop_video_job(task_id):
     return jsonify({"state": "stopping"}), 202
 
 
+@app.route("/api/files/<filename>/swap-eyes", methods=["POST"])
+def swap_video_eyes(filename):
+    """Copy a stereo video or GIF with its two eye views exchanged.
+    ---
+    tags:
+      - Files
+    parameters:
+      - name: filename
+        in: path
+        type: string
+        required: true
+    responses:
+      200:
+        description: URL of the new file. The original is kept
+      404:
+        description: File not found
+    """
+    if not re.fullmatch(r"[a-f0-9]{8}\.(mp4|gif)", filename):
+        return jsonify({"error": "Choose a finished stereo video or GIF."}), 400
+    source = OUTPUT_DIR / filename
+    if not source.is_file():
+        return jsonify({"error": "This file has expired. Convert the video again."}), 404
+    task_id = uuid.uuid4().hex[:8]
+    staged_path = OUTPUT_DIR / f"{task_id}.partial"
+    try:
+        swap_eyes(source, staged_path)
+        staged_path.replace(OUTPUT_DIR / f"{task_id}{source.suffix}")
+    except (OSError, RuntimeError) as exc:
+        LOGGER.exception("Could not swap the eyes in %s", filename)
+        return jsonify({"error": str(exc)}), 500
+    finally:
+        staged_path.unlink(missing_ok=True)
+    return jsonify(video_result(task_id, source.suffix[1:]))
+
+
 def render_video(gaussians: Gaussians3D, metadata: SceneMetaData, output_path: Path):
-    """Render trajectory video if CUDA available."""
-    if not torch.cuda.is_available():
+    """Render trajectory video if a supported GPU is available."""
+    if not can_render():
         return None
 
     try:
@@ -317,8 +407,8 @@ def live_frame():
         return jsonify({"error": "Choose stereo depth from 0% to 800%."}), 400
     if request.mimetype != "image/jpeg":
         return jsonify({"error": "Live frames must be JPEG images."}), 415
-    if not torch.cuda.is_available():
-        return jsonify({"error": "Live stereo requires an NVIDIA CUDA GPU."}), 503
+    if not can_render():
+        return jsonify({"error": "Live stereo requires an NVIDIA or Apple GPU."}), 503
     if not PREDICTION_LOCK.acquire(blocking=False):
         return jsonify({"error": "GPU busy. Waiting for the current render."}), 429
 
@@ -336,7 +426,7 @@ def live_frame():
             return jsonify({"error": "Could not decode the live frame."}), 400
 
         size, overlapping_tiles, _ = VIDEO_PREDICTION_MODES[mode]
-        bf16 = mode != "standard" and torch.cuda.is_bf16_supported(including_emulation=False)
+        bf16 = mode != "standard" and supports_bf16()
         focal = sharp_io.convert_focallength(width, height)
         metadata = SceneMetaData(focal, (width, height), "linearRGB")
         try:
@@ -349,7 +439,7 @@ def live_frame():
             )
             renderer = GSplatRenderer(color_space=metadata.color_space)
             views = render_novel_views(gaussians, metadata, depth, True, renderer, color_only=True)
-        except torch.cuda.OutOfMemoryError:
+        except torch.OutOfMemoryError:
             pass
         else:
             with BytesIO() as encoded:
@@ -358,7 +448,7 @@ def live_frame():
                 return Response(encoded.getvalue(), mimetype="image/jpeg",
                                 headers={"Cache-Control": "no-store"})
 
-        torch.cuda.empty_cache()
+        empty_cache()
         return jsonify({"error": "GPU memory is full. Try Draft or a smaller view size."}), 503
     finally:
         PREDICTION_LOCK.release()
@@ -385,6 +475,7 @@ def gpu_status():
 def gpu_offload():
     """Force offload model from GPU."""
     with PREDICTION_LOCK:
+        recent_scenes.clear()
         gpu_manager.force_offload()
     return jsonify({"status": "offloaded"})
 
@@ -455,6 +546,18 @@ def api_predict():
         maximum: 8
         default: 2
         description: Stereo depth multiplier
+      - name: view_layout
+        in: formData
+        type: string
+        enum: [parallel, cross]
+        default: parallel
+        description: Put the left-eye view on the left (parallel) or on the right (cross-eyed)
+      - name: image_format
+        in: formData
+        type: string
+        enum: [jpeg, png]
+        default: jpeg
+        description: Stereo photo format. Pairs too wide for JPEG are saved as PNG
     responses:
       200:
         description: URLs to generated files, or a ZIP for stereo_sweep
@@ -473,16 +576,19 @@ def api_predict():
     mode = request.form.get("output_mode", "scene")
     if mode not in {"scene", "stereo", "stereo_sweep"}:
         return jsonify({"error": "Invalid output mode"}), 400
+    image_format = request.form.get("image_format", "jpeg").lower()
+    if image_format not in {"jpeg", "jpg", "png"}:
+        return jsonify({"error": "Choose JPEG or PNG."}), 400
     depth_strength = 1.0
+    cross_eyed = False
     if mode == "stereo":
         try:
-            depth_strength = float(request.form.get("depth_strength", "2"))
-        except ValueError:
-            return jsonify({"error": "Stereo depth must be a number between 0 and 8."}), 400
-        if not 0 <= depth_strength <= 8:
-            return jsonify({"error": "Stereo depth must be a number between 0 and 8."}), 400
-    if mode in {"stereo", "stereo_sweep"} and not torch.cuda.is_available():
-        return jsonify({"error": "Stereo rendering requires an NVIDIA CUDA GPU."}), 503
+            cross_eyed = parse_layout(request.form.get("view_layout", "parallel"))
+            depth_strength = parse_depth_strength(request.form.get("depth_strength", "2"))
+        except ValueError as exc:
+            return jsonify({"error": str(exc)}), 400
+    if mode in {"stereo", "stereo_sweep"} and not can_render():
+        return jsonify({"error": "Stereo rendering requires an NVIDIA or Apple GPU."}), 503
 
     suffix = Path(file.filename).suffix.lower()
     is_gif = suffix == ".gif" or file.mimetype == "image/gif"
@@ -501,8 +607,8 @@ def api_predict():
     task_id = uuid.uuid4().hex[:8]
     if is_video and ("frame_time" not in request.form or "output_fps" in request.form
                      or "output_format" in request.form):
-        if not torch.cuda.is_available():
-            return jsonify({"error": "Video rendering requires an NVIDIA CUDA GPU."}), 503
+        if not can_render():
+            return jsonify({"error": "Video rendering requires an NVIDIA or Apple GPU."}), 503
         output_format = request.form.get("output_format", "auto")
         if output_format not in {"auto", "mp4", "gif"}:
             return jsonify({"error": "Choose Auto, MP4, or GIF for video output."}), 400
@@ -537,7 +643,7 @@ def api_predict():
             Thread(
                 target=run_video_job,
                 args=(task_id, upload, fps, mode == "stereo", depth_strength, batch_size,
-                      gpu_fast_mode, prediction_mode, stop_event, output_format),
+                      gpu_fast_mode, prediction_mode, stop_event, output_format, cross_eyed),
                 daemon=True,
             ).start()
         except Exception:
@@ -563,6 +669,8 @@ def api_predict():
                     extract_video_frame(input_path, frame_path, seconds)
                     input_path = frame_path
                 image, _, f_px = sharp_io.load_rgb(input_path)
+            except UnidentifiedImageError:
+                return jsonify({"error": "This file is damaged or is not a supported picture."}), 400
             except (ValueError, OSError) as exc:
                 return jsonify({"error": str(exc)}), 400
 
@@ -570,26 +678,23 @@ def api_predict():
         metadata = SceneMetaData(f_px, (width, height), "linearRGB")
         with PREDICTION_LOCK:
             model = gpu_manager.get_model(load_model)
-            gaussians = predict_image(model, image, f_px, gpu_manager.device)
+            # Metal renders stereo from covariances. A PLY file needs them decomposed.
+            direct = mode in {"stereo", "stereo_sweep"} and gpu_manager.device.type == "mps"
+            gaussians = predict_image(model, image, f_px, gpu_manager.device, direct)
             del model
 
             if mode == "stereo_sweep":
                 return stereo_sweep_archive(gaussians, metadata, sweep_depths)
 
             if mode == "stereo":
-                filename = f"{task_id}.png"
-                staged_path = OUTPUT_DIR / f"{task_id}.partial"
-                try:
-                    render_stereo(gaussians, metadata, staged_path, depth_strength)
-                    staged_path.replace(OUTPUT_DIR / filename)
-                finally:
-                    staged_path.unlink(missing_ok=True)
-                return jsonify(stereo_result(task_id))
+                result = save_stereo(task_id, gaussians, metadata, depth_strength, image_format, cross_eyed)
+                remember_scene(task_id, gaussians, metadata)
+                return jsonify(result)
 
             ply_path = OUTPUT_DIR / f"{task_id}.ply"
             save_ply(gaussians, f_px, (height, width), ply_path)
             video_url = None
-            if render_video_flag and torch.cuda.is_available():
+            if render_video_flag and can_render():
                 video_path = OUTPUT_DIR / f"{task_id}.mp4"
                 if render_video(gaussians, metadata, video_path):
                     video_url = f"/api/files/{task_id}.mp4"
@@ -605,10 +710,91 @@ def api_predict():
         return jsonify({"error": str(e)}), 500
 
 
-def stereo_result(task_id):
+@app.route("/api/scenes/<task_id>/stereo", methods=["GET", "POST"])
+def redraw_stereo(task_id):
+    """Redraw a recent stereo photo at another depth, without predicting it again.
+    ---
+    tags:
+      - Prediction
+    parameters:
+      - name: task_id
+        in: path
+        type: string
+        required: true
+      - name: depth_strength
+        in: query
+        type: number
+        minimum: 0
+        maximum: 8
+        default: 2
+      - name: max_side
+        in: query
+        type: integer
+        default: 1280
+        description: Longest side of each eye in the preview (GET only)
+      - name: image_format
+        in: query
+        type: string
+        enum: [jpeg, png]
+        default: jpeg
+        description: Format of the saved photo (POST only)
+      - name: view_layout
+        in: query
+        type: string
+        enum: [parallel, cross]
+        default: parallel
+    responses:
+      200:
+        description: A JPEG preview for GET, or the saved result for POST
+      404:
+        description: The scene is no longer in memory. Convert the photo again
+    """
+    try:
+        cross_eyed = parse_layout(request.values.get("view_layout", "parallel"))
+        depth_strength = parse_depth_strength(request.values.get("depth_strength", "2"))
+        max_side = int(request.values.get("max_side", "1280"))
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    image_format = request.values.get("image_format", "jpeg").lower()
+    if not 64 <= max_side <= PREVIEW_MAX_SIDE or image_format not in {"jpeg", "jpg", "png"}:
+        return jsonify({"error": "Invalid preview size or image format."}), 400
+    if not PREDICTION_LOCK.acquire(timeout=10):
+        return jsonify({"error": "GPU busy. Waiting for the current render."}), 429
+    try:
+        if task_id not in recent_scenes:
+            return jsonify({"error": "Convert this photo again to change its depth."}), 404
+        recent_scenes.move_to_end(task_id)
+        gaussians, metadata = recent_scenes[task_id]
+        device = default_device()
+        gaussians = type(gaussians)(*(value.to(device) for value in gaussians))
+        if request.method == "POST":
+            return jsonify(save_stereo(task_id, gaussians, metadata, depth_strength, image_format,
+                                       cross_eyed))
+
+        from sharp.utils.gsplat import GSplatRenderer
+
+        scale = min(1, max_side / max(metadata.resolution_px))
+        size = tuple(max(2, round(side * scale)) for side in metadata.resolution_px)
+        preview = SceneMetaData(metadata.focal_length_px * scale, size, metadata.color_space)
+        renderer = GSplatRenderer(color_space=metadata.color_space)
+        views = render_novel_views(gaussians, preview, depth_strength, True, renderer,
+                                   color_only=True, cross_eyed=cross_eyed)
+        with BytesIO() as encoded:
+            Image.fromarray(views).save(encoded, format="JPEG", quality=90, subsampling=0)
+            return Response(encoded.getvalue(), mimetype="image/jpeg",
+                            headers={"Cache-Control": "no-store"})
+    except torch.OutOfMemoryError:
+        LOGGER.warning("Not enough GPU memory to redraw %s", task_id)
+    finally:
+        PREDICTION_LOCK.release()
+    empty_cache()
+    return jsonify({"error": "GPU memory is full."}), 503
+
+
+def stereo_result(task_id, extension):
     return {
         "task_id": task_id,
-        "stereo_url": f"/api/files/{task_id}.png",
+        "stereo_url": f"/api/files/{task_id}.{extension}",
         "ply_url": None,
         "video_url": None,
     }
@@ -618,7 +804,7 @@ def stereo_result(task_id):
 def serve_file(filename):
     """Serve generated files."""
     file_path = OUTPUT_DIR / filename
-    if file_path.suffix not in {".ply", ".png", ".mp4", ".gif"} or not file_path.is_file():
+    if file_path.suffix not in {".ply", ".jpg", ".png", ".mp4", ".gif"} or not file_path.is_file():
         return jsonify({"error": "File not found"}), 404
     download_name = output_download_name(file_path, request.args.get("source_name", ""))
     try:
@@ -691,8 +877,9 @@ def get_result(task_id):
     ply_path = OUTPUT_DIR / f"{task_id}.ply"
     video_path = OUTPUT_DIR / f"{task_id}.mp4"
     
-    if (OUTPUT_DIR / f"{task_id}.png").is_file():
-        return jsonify(stereo_result(task_id))
+    for extension in ("jpg", "png"):
+        if (OUTPUT_DIR / f"{task_id}.{extension}").is_file():
+            return jsonify(stereo_result(task_id, extension))
 
     if not ply_path.exists():
         if (OUTPUT_DIR / f"{task_id}.gif").is_file():
@@ -723,9 +910,15 @@ def configured_tls():
     return (cert, key) if cert and key else None
 
 
-if __name__ == "__main__":
+def create_server(host, port):
+    """Start output cleanup and bind the web server. Call `serve_forever` on the result."""
     clean_expired_outputs(include_staging=True)
     Thread(target=maintain_output_retention, daemon=True).start()
-    port = int(os.environ.get("PORT", 8080))
-    app.run(host="0.0.0.0", port=port, debug=False, threaded=True,
-            request_handler=SharpRequestHandler, ssl_context=configured_tls())
+    return make_server(host, port, app, threaded=True, request_handler=SharpRequestHandler,
+                       ssl_context=configured_tls())
+
+
+if __name__ == "__main__":
+    server = create_server(os.environ.get("HOST", "0.0.0.0"), int(os.environ.get("PORT", 8080)))
+    server.log_startup()
+    server.serve_forever()
