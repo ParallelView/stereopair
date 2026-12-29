@@ -38,7 +38,7 @@
             <input type="hidden" name="files" id="photoArchiveFiles">
             <input type="hidden" name="folder_name" id="photoArchiveFolder">
             <button class="btn" id="downloadAll" type="button" data-i18n="download_all">Download all (ZIP)</button>
-            <button class="btn" id="saveFolder" type="button" data-i18n="save_folder" hidden>Save to folder</button>
+            <button class="btn" id="saveFolder" type="button" data-i18n="save_folder">Save folder</button>
         </form>
     </section>
 
@@ -130,9 +130,16 @@
                     </select>
                 </div>
                 <p class="hint" data-i18n="fps_hint">A lower frame rate finishes sooner. The clip keeps its length.</p>
-                <details>
-                    <summary data-i18n="advanced">Advanced</summary>
-                    <div class="row" style="margin-top:12px">
+            </section>
+            <details class="group" id="advancedGroup">
+                <summary data-i18n="advanced">Advanced</summary>
+                <div id="nearLimitGroup">
+                    <div class="row"><label for="nearLimit" data-i18n="near_limit">Close-up limit</label><output class="value" id="nearLimitValue" for="nearLimit">2.5×</output></div>
+                    <input id="nearLimit" type="range" min="1" max="10" step="0.1" value="2.5">
+                    <p class="hint" data-i18n="near_hint">Lower this if close objects split apart. Raise it for a stronger pop-out effect. It only matters when the background is much farther away.</p>
+                </div>
+                <div id="videoAdvanced">
+                    <div class="row">
                         <label for="batchSize" data-i18n="batch">Frames per batch</label>
                         <select id="batchSize"></select>
                     </div>
@@ -140,8 +147,8 @@
                         <span data-i18n="fast_gpu">Fast GPU rendering, uses more memory</span>
                         <input id="gpuFastMode" type="checkbox" checked>
                     </label>
-                </details>
-            </section>
+                </div>
+            </details>
         </div>
         <div class="actions">
             <p id="statusText" role="status"></p>

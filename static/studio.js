@@ -4,7 +4,7 @@ const TEXT = {
     en: {
         convert_page: 'Convert', live_page: 'Live', release: 'Free memory', add: 'Add', clear: 'Clear',
         gpu_idle: 'Model not loaded', gpu_loaded: 'Model loaded, {size} GB', gpu_offline: 'Not connected',
-        download_all: 'Download all (ZIP)', save_folder: 'Save to folder', files_count: '{count} files',
+        download_all: 'Download all (ZIP)', save_folder: 'Save folder', files_count: '{count} files',
         empty_title: 'Drop photos or videos here',
         empty_hint: 'Stereopair works out the depth of each picture and draws a view for each eye.',
         choose_files: 'Choose files', choose_folder: 'Choose folder', fullscreen: 'Full screen',
@@ -17,6 +17,7 @@ const TEXT = {
         fps: 'Frame rate', source_fps: 'Same as source', video_format: 'Format', format_auto: 'Same as source',
         format_mp4: 'MP4, with audio', format_gif: 'GIF, silent',
         fps_hint: 'A lower frame rate finishes sooner. The clip keeps its length.',
+        near_limit: 'Close-up limit', near_hint: 'Lower this if close objects split apart. Raise it for a stronger pop-out effect. It only matters when the background is much farther away.',
         advanced: 'Advanced', batch: 'Frames per batch', fast_gpu: 'Fast GPU rendering, uses more memory',
         hint_stereo: 'Two views side by side, one for each eye.',
         hint_scene: 'A PLY file for 3D viewers, and a video that moves around the scene.',
@@ -41,6 +42,8 @@ const TEXT = {
         no_media: 'No photos or videos found.', unreachable: 'Cannot reach Stereopair. Check that it is still running.',
         depth_waiting: 'The new depth will appear when the current conversion allows it.',
         depth_expired: 'Convert this photo again to see the new depth.', preparing: 'Preparing files…',
+        downloading: 'Downloading {count} of {total} files. Allow multiple downloads if your browser asks.',
+        downloaded: 'Sent {count} of {total} files to your browser\'s downloads.',
         saving: 'Saving files to {folder}…', saved: 'Saved {count} of {total} files to {folder}.',
         summary: '{done} of {total} files converted.', toggle_play: 'Click the picture to play or pause.',
     },
@@ -60,6 +63,7 @@ const TEXT = {
         fps: '帧率', source_fps: '与源文件相同', video_format: '格式', format_auto: '与源文件相同',
         format_mp4: 'MP4，含音频', format_gif: 'GIF，无声',
         fps_hint: '帧率越低，完成越快。视频时长保持不变。',
+        near_limit: '近景限制', near_hint: '如果近处物体出现重影，请调低；想要更强的出屏效果，请调高。仅在背景远得多时才有作用。',
         advanced: '高级', batch: '每批帧数', fast_gpu: '快速 GPU 渲染，占用更多内存',
         hint_stereo: '左右并排的两个视角，每只眼睛各一个。',
         hint_scene: '可用于 3D 查看器的 PLY 文件，以及环绕场景的视频。',
@@ -84,6 +88,8 @@ const TEXT = {
         no_media: '未找到照片或视频。', unreachable: '无法连接 Stereopair，请检查它是否仍在运行。',
         depth_waiting: '当前转换允许时将显示新的深度。',
         depth_expired: '请重新转换此照片以查看新的深度。', preparing: '正在准备文件…',
+        downloading: '正在下载第 {count} / {total} 个文件。如果浏览器询问，请允许下载多个文件。',
+        downloaded: '已将 {count} / {total} 个文件交给浏览器下载。',
         saving: '正在将文件保存到 {folder}…', saved: '已将 {count} / {total} 个文件保存到 {folder}。',
         summary: '已转换 {done} 个文件，共 {total} 个。', toggle_play: '点击画面可播放或暂停。',
     },
@@ -95,7 +101,7 @@ const IMAGE = /\.(jpe?g|png|webp|bmp|tiff?|heic|heif|avif)$/i;
 const DEPTH_STEPS = [['subtle', 100], ['natural', 200], ['deep', 400], ['extreme', 600]];
 const COMPARE_DEPTHS = [50, 100, 200, 300, 400, 600];
 const MODES = ['sbs', 'wiggle', 'anaglyph', 'original'];
-const SETTINGS = ['imageFormat', 'predictionMode', 'outputFps', 'videoFormat', 'batchSize', 'gpuFastMode'];
+const SETTINGS = ['imageFormat', 'predictionMode', 'outputFps', 'videoFormat', 'batchSize', 'gpuFastMode', 'nearLimit'];
 const WIGGLE_MS = 260;
 const VIEW_MAX_WIDTH = 1600;  // Pixels per eye on the preview canvas.
 
@@ -140,6 +146,7 @@ function loadSettings() {
     for (const id of SETTINGS) {
         const control = $(id);
         if (control.type === 'checkbox') control.checked = saved[id] !== false;
+        else if (control.type === 'range') control.value = saved[id] ?? control.defaultValue;
         else if ([...control.options].some(option => option.value === saved[id])) control.value = saved[id];
     }
     if (saved.output === 'scene') output = 'scene';
@@ -189,12 +196,15 @@ function fileKind(file) {
 const isPhoto = item => item.kind === 'photo';
 const hasStereoPhoto = item => Boolean(item?.result?.stereo_url);
 
+// The settings that change how a stereo view is drawn.
+const drawKey = item => `${item.depth}/${$('nearLimit').value}`;
+
 // A finished file needs converting again when one of these values changes.
 // Photos can change depth and format without another conversion.
 function signature(item) {
     if (isPhoto(item)) return output;
     const video = ['predictionMode', 'outputFps', 'videoFormat', 'batchSize', 'gpuFastMode'];
-    return JSON.stringify([output, output === 'stereo' ? item.depth : 0, ...video.map(id => readSetting($(id)))]);
+    return JSON.stringify([output, output === 'stereo' ? drawKey(item) : 0, ...video.map(id => readSetting($(id)))]);
 }
 
 const isBusy = item => item.state === 'working' || item.state === 'queued';
@@ -256,7 +266,7 @@ function select(item) {
     showStage();
     render();
     // Another file's "use for all" can change the depth of a finished photo.
-    if (hasStereoPhoto(item) && item.made && item.shownDepth !== item.depth) refreshDepth(item);
+    if (hasStereoPhoto(item) && item.made && item.shownKey !== drawKey(item)) refreshDepth(item);
     item?.row?.scrollIntoView({block: 'nearest'});
 }
 
@@ -265,6 +275,7 @@ function select(item) {
 async function convertItem(item) {
     const made = signature(item);
     const depth = item.depth;
+    const key = drawKey(item);
     const format = $('imageFormat').value;
     const madeLayout = layout;
     const stereoVideo = output === 'stereo' && !isPhoto(item);
@@ -273,6 +284,7 @@ async function convertItem(item) {
     form.append('output_mode', output);
     if (output === 'stereo') {
         form.append('depth_strength', String(depth / 100));
+        form.append('near_limit', $('nearLimit').value);
         form.append('view_layout', layout);
     }
     if (isPhoto(item)) {
@@ -295,7 +307,7 @@ async function convertItem(item) {
         if (data.status_url) data = await followVideo(item, data.status_url);
         if (item.viewUrl) URL.revokeObjectURL(item.viewUrl);
         Object.assign(item, {
-            result: data, made, viewUrl: null, shownDepth: depth, saved: {depth, format, layout: madeLayout}, revision: Date.now(),
+            result: data, made, viewUrl: null, shownKey: key, saved: {key, format, layout: madeLayout}, revision: Date.now(),
             state: data.stopped ? 'stopped' : 'done',
             videos: stereoVideo ? {[madeLayout]: data.video_url} : null,
         });
@@ -304,7 +316,7 @@ async function convertItem(item) {
             showStage();
         }
         // The slider can move during a conversion.
-        if (hasStereoPhoto(item) && item.depth !== depth) refreshDepth(item);
+        if (hasStereoPhoto(item) && drawKey(item) !== key) refreshDepth(item);
     } catch (error) {
         item.state = 'error';
         item.error = error.message;
@@ -391,7 +403,7 @@ async function convertPending() {
 
 // Depth changes redraw a scene that the server still has in memory.
 const stereoUrl = (item, depth, extra) =>
-    `/api/scenes/${item.result.task_id}/stereo?` + new URLSearchParams({depth_strength: depth / 100, ...extra});
+    `/api/scenes/${item.result.task_id}/stereo?` + new URLSearchParams({depth_strength: depth / 100, near_limit: $('nearLimit').value, ...extra});
 
 async function refreshDepth(item) {
     if (item.refreshing) return;  // The loop below picks up the latest depth.
@@ -399,8 +411,9 @@ async function refreshDepth(item) {
     const task = item.result.task_id;
     let shown = null;
     try {
-        while (shown !== item.depth && item.result?.task_id === task && hasStereoPhoto(item)) {
+        while (shown !== drawKey(item) && item.result?.task_id === task && hasStereoPhoto(item)) {
             const depth = item.depth;
+            const key = drawKey(item);
             try {
                 const response = await request(stereoUrl(item, depth, {max_side: 1280}));
                 const url = URL.createObjectURL(await response.blob());
@@ -411,7 +424,7 @@ async function refreshDepth(item) {
                 if (selected === item && !comparing) await showStereo(url, false);
                 if (item.viewUrl) URL.revokeObjectURL(item.viewUrl);
                 item.viewUrl = url;
-                shown = item.shownDepth = depth;
+                shown = item.shownKey = key;
                 if (message?.key === 'depth_waiting') say(null);
             } catch (error) {
                 if (error.status === 429) {
@@ -696,12 +709,13 @@ async function ensureSaved(item) {
     const wanted = layout;
     const format = $('imageFormat').value;
     const depth = item.depth;
-    if (!hasStereoPhoto(item) || (item.saved.depth === depth && item.saved.format === format
+    const key = drawKey(item);
+    if (!hasStereoPhoto(item) || (item.saved.key === key && item.saved.format === format
         && item.saved.layout === wanted)) return;
     try {
         const response = await request(stereoUrl(item, depth, {image_format: format, view_layout: wanted}), {method: 'POST'});
         item.result = await response.json();
-        item.saved = {depth, format, layout: wanted};
+        item.saved = {key, format, layout: wanted};
         item.revision = Date.now();
     } catch (error) {
         if (error.status !== 404) throw error;
@@ -783,29 +797,67 @@ async function createFolder(parent, label) {
     }
 }
 
+/** Give each file its download name, numbering repeated names. */
+function nameFiles(files) {
+    const used = new Set();
+    return files.map(file => {
+        const extension = file.filename.slice(file.filename.lastIndexOf('.'));
+        const base = (safeName(file.source_name.replace(/\.[^.]+$/, '')) || 'Output') + ' - Stereo';
+        let name = base + extension;
+        for (let number = 2; used.has(name.toLowerCase()); number += 1) name = `${base} (${number})${extension}`;
+        used.add(name.toLowerCase());
+        return {name, url: '/api/files/' + encodeURIComponent(file.filename)};
+    });
+}
+
+/** Safari and Firefox cannot write to a folder, so download the files one by one. */
+async function saveSeparately() {
+    const button = $('saveFolder');
+    button.disabled = true;
+    try {
+        const files = nameFiles(await finishedFiles());
+        let count = 0;
+        for (const [index, {name, url}] of files.entries()) {
+            say('downloading', {count: index + 1, total: files.length});
+            try {
+                const link = document.createElement('a');
+                link.href = URL.createObjectURL(await (await request(url)).blob());
+                link.download = name;
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+                count += 1;
+            } catch (error) {
+                console.warn('Could not download ' + name, error);
+            }
+            // Safari drops downloads that start too close together.
+            await new Promise(resolve => setTimeout(resolve, 400));
+        }
+        say('downloaded', {count, total: files.length}, count < files.length);
+    } catch (error) {
+        sayError(error);
+    } finally {
+        button.disabled = false;
+    }
+}
+
 async function saveToFolder() {
+    if (typeof window.showDirectoryPicker !== 'function') return saveSeparately();
     const button = $('saveFolder');
     button.disabled = true;
     try {
         // The folder picker must open directly from the click.
         const picked = await window.showDirectoryPicker({mode: 'readwrite', startIn: 'downloads', id: 'sharp-exports'});
-        const files = await finishedFiles();
+        const files = nameFiles(await finishedFiles());
         const root = picked.name === 'Stereopair' ? picked : await picked.getDirectoryHandle('Stereopair', {create: true});
         const now = new Date();
         const date = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(part => String(part).padStart(2, '0')).join('-');
         const target = await createFolder(root, `${safeName(folderName) || 'Photos'} - ${date}`);
         const folder = 'Stereopair/' + target.name;
         say('saving', {folder});
-        const used = new Set();
         let count = 0;
-        for (const file of files) {
-            const extension = file.filename.slice(file.filename.lastIndexOf('.'));
-            const base = (safeName(file.source_name.replace(/\.[^.]+$/, '')) || 'Output') + ' - Stereo';
-            let name = base + extension;
-            for (let number = 2; used.has(name.toLowerCase()); number += 1) name = `${base} (${number})${extension}`;
-            used.add(name.toLowerCase());
+        for (const {name, url} of files) {
             try {
-                const response = await request('/api/files/' + encodeURIComponent(file.filename));
+                const response = await request(url);
                 const writable = await (await target.getFileHandle(name, {create: true})).createWritable();
                 await response.body.pipeTo(writable);
                 count += 1;
@@ -904,7 +956,6 @@ function render() {
     $('photoArchive').hidden = finished.length < 2;
     $('photoArchiveFiles').value = JSON.stringify(archiveList());
     $('photoArchiveFolder').value = folderName;
-    $('saveFolder').hidden = typeof window.showDirectoryPicker !== 'function';
 
     const photos = items.some(isPhoto) || !items.length;
     const videos = items.some(file => !isPhoto(file));
@@ -918,6 +969,10 @@ function render() {
     $('depthGroup').hidden = output !== 'stereo';
     $('photoGroup').hidden = output !== 'stereo' || !photos;
     $('videoGroup').hidden = !videos;
+    $('nearLimitGroup').hidden = output !== 'stereo';
+    $('videoAdvanced').hidden = !videos;
+    $('advancedGroup').hidden = output !== 'stereo' && !videos;
+    $('nearLimitValue').textContent = Number($('nearLimit').value).toFixed(1) + '×';
     const depth = item?.depth ?? defaultDepth;
     $('depth').value = depth;
     $('depthValue').textContent = depth + '%';
@@ -1075,6 +1130,14 @@ function setUp() {
         });
     }
     $('depth').addEventListener('input', event => setDepth(event.target.valueAsNumber));
+    $('nearLimit').addEventListener('input', () => {
+        if (comparing) {
+            comparing = false;
+            showStage();
+        }
+        if (hasStereoPhoto(selected) && selected.made) refreshDepth(selected);
+        render();
+    });
     $('depthAll').addEventListener('click', () => {
         for (const item of items) item.depth = selected.depth;
         if (hasStereoPhoto(selected) && selected.made) refreshDepth(selected);

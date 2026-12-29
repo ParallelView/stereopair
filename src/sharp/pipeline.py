@@ -25,6 +25,8 @@ LOGGER = logging.getLogger(__name__)
 
 DEFAULT_MODEL_URL = "https://ml-site.cdn-apple.com/models/sharp/sharp_2572gikvuh.pt"
 STEREO_SWEEP_PERCENTAGES = (100, 300, 600, 900, 1200, 1600)
+# Default for the farthest screen plane, as a multiple of the nearest depth in the scene.
+NEAR_LIMIT = 2.5
 VIDEO_PREDICTION_MODES = {
     "standard": (1536, True, 35),
     "mixed": (1536, True, 35),
@@ -158,7 +160,7 @@ def render_novel_views(
     depth_strength: float,
     stereo: bool,
     renderer,
-    *, color_only=False, cross_eyed=False,
+    *, color_only=False, cross_eyed=False, near_limit=NEAR_LIMIT,
 ):
     """Render one shifted camera, or a stereo pair with the left eye first (last if cross-eyed)."""
 
@@ -170,9 +172,12 @@ def render_novel_views(
     if depth.numel() == 0:
         raise ValueError("The scene has no visible depth for stereo rendering.")
 
-    # Shift the principal points to align the views at the median scene depth.
+    # Shift the principal points to align the views at the median scene depth. When a distant
+    # background holds the median, a close subject would split far apart, so stay near the subject.
+    nearest = torch.quantile(depth.float(), 0.02)
+    screen_depth = torch.minimum(depth.median(), near_limit * nearest)
     eye_shift_px = 0.005 * width * depth_strength
-    half_baseline = depth.median() * eye_shift_px / focal
+    half_baseline = screen_depth * eye_shift_px / focal
     intrinsics = points.new_tensor([
         [focal, 0, (width - 1) / 2, 0],
         [0, focal, (height - 1) / 2, 0],

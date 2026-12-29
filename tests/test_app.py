@@ -90,5 +90,45 @@ def test_invalid_and_forgotten_scenes(client, monkeypatch):
     old, new = (convert(client)["task_id"] for _ in range(2))
     assert client.get(f"/api/scenes/{old}/stereo").status_code == 404
     assert client.get(f"/api/scenes/{new}/stereo").status_code == 200
-    for query in ("depth_strength=9", "depth_strength=nan", "max_side=9999", "image_format=bmp", "view_layout=x"):
+    for query in ("depth_strength=9", "depth_strength=nan", "near_limit=0.5", "near_limit=nan", "max_side=9999", "image_format=bmp", "view_layout=x"):
         assert client.get(f"/api/scenes/{new}/stereo?{query}").status_code == 400
+
+
+def test_close_subject_keeps_its_depth_in_front_of_a_distant_background():
+    """A background that holds the median depth must not multiply the subject's disparity."""
+    class Cameras:
+        def render_color_views(self, gaussians, extrinsics, intrinsics, width, height):
+            self.extrinsics, self.intrinsics = extrinsics, intrinsics
+            return torch.zeros(2, 3, height, width)
+
+    def disparity(depths, at, **options):
+        means = torch.zeros(1, len(depths), 3)
+        means[0, :, 2] = depths
+        scene = GaussiansWithCovariances(means, None, None, None)
+        cameras = Cameras()
+        metadata = web.SceneMetaData(1000, (1000, 500), "linearRGB")
+        web.render_novel_views(scene, metadata, 2, True, cameras, color_only=True, **options)
+        x = 1000 * cameras.extrinsics[:, 0, 3] / at + cameras.intrinsics[:, 0, 2]
+        return float(x[0] - x[1])
+
+    ordinary = torch.linspace(1, 3, 64000)
+    assert disparity(ordinary, 2) == pytest.approx(0, abs=0.1)  # Aligned at the median, as before.
+    split = torch.cat([torch.linspace(1, 1.2, 25600), torch.linspace(50, 100, 38400)])
+    assert 0 < disparity(split, 1) < 40  # 4% of the width. It was over 1000 pixels.
+    assert disparity(split, 1, near_limit=1.5) < disparity(split, 1) < disparity(split, 1, near_limit=5)
+    assert -21 < disparity(split, 100) < 0
+
+
+def test_zip_names_end_with_stereo(client):
+    result = convert(client)
+    files = f'[{{"filename": "{result["stereo_url"].split("/")[-1]}", "source_name": "a.jpg"}}]'
+    for folder, name in (("Trip", "Trip - Stereo.zip"), ("Trip - Stereo", "Trip - Stereo.zip"),
+                         ("", "Stereopair - Stereo.zip")):
+        reply = client.post("/api/files/archive", data={"files": files, "folder_name": folder})
+        assert name in reply.headers["Content-Disposition"]
+    photo = BytesIO()
+    Image.new("RGB", (300, 200), "teal").save(photo, format="JPEG")
+    photo.seek(0)
+    reply = client.post("/api/predict", data={
+        "file": (photo, "photo.jpg"), "output_mode": "stereo_sweep", "sweep_depths": "100"})
+    assert "photo - Stereo.zip" in reply.headers["Content-Disposition"]

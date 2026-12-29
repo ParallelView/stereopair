@@ -25,7 +25,7 @@ from werkzeug.serving import WSGIRequestHandler, make_server
 from gpu_manager import gpu_manager
 from sharp.utils import io as sharp_io
 from sharp.pipeline import (
-    VIDEO_PREDICTION_MODES, load_predictor, parse_sweep_depths, predict_image, predict_images,
+    NEAR_LIMIT, VIDEO_PREDICTION_MODES, load_predictor, parse_sweep_depths, predict_image, predict_images,
     queue_prediction, render_novel_views, write_orbit_video, write_stereo_sweep,
 )
 from sharp.utils.device import (
@@ -116,12 +116,13 @@ def load_model(device: torch.device):
     return load_predictor(device, MODEL_PATH if MODEL_PATH and Path(MODEL_PATH).exists() else None)
 
 
-def render_stereo(gaussians, metadata, output_path, depth_strength, image_format, cross_eyed=False):
+def render_stereo(gaussians, metadata, output_path, depth_strength, image_format, cross_eyed=False,
+                  near_limit=NEAR_LIMIT):
     from sharp.utils.gsplat import GSplatRenderer
 
     renderer = GSplatRenderer(color_space=metadata.color_space)
     views = render_novel_views(gaussians, metadata, depth_strength, True, renderer,
-                               cross_eyed=cross_eyed)
+                               cross_eyed=cross_eyed, near_limit=near_limit)
     options = STEREO_JPEG_OPTIONS if image_format == "jpg" else {"format": "PNG"}
     Image.fromarray(views).save(output_path, **options)
 
@@ -132,14 +133,16 @@ def remember_scene(task_id, gaussians, metadata):
         recent_scenes.popitem(last=False)
 
 
-def save_stereo(task_id, gaussians, metadata, depth_strength, image_format, cross_eyed=False):
+def save_stereo(task_id, gaussians, metadata, depth_strength, image_format, cross_eyed=False,
+                  near_limit=NEAR_LIMIT):
     """Write the task's stereo photo, replacing an earlier depth, format, or layout."""
     width, height = metadata.resolution_px
     fits_jpeg = max(2 * width, height) <= JPEG_MAX_SIDE
     extension = "jpg" if image_format != "png" and fits_jpeg else "png"
     staged_path = OUTPUT_DIR / f"{task_id}.partial"
     try:
-        render_stereo(gaussians, metadata, staged_path, depth_strength, extension, cross_eyed)
+        render_stereo(gaussians, metadata, staged_path, depth_strength, extension, cross_eyed,
+                      near_limit)
         staged_path.replace(OUTPUT_DIR / f"{task_id}.{extension}")
     finally:
         staged_path.unlink(missing_ok=True)
@@ -164,13 +167,23 @@ def parse_depth_strength(value):
     return depth_strength
 
 
-def stereo_sweep_archive(gaussians, metadata, depths):
+def parse_near_limit(value):
+    try:
+        near_limit = float(value)
+    except ValueError:
+        near_limit = 0
+    if not 1 <= near_limit <= 10:
+        raise ValueError("The close-up limit must be a number between 1 and 10.")
+    return near_limit
+
+
+def stereo_sweep_archive(gaussians, metadata, depths, source_name):
     archive_file = tempfile.TemporaryFile()
     try:
         write_stereo_sweep(gaussians, metadata, depths, archive_file)
         archive_file.seek(0)
         return send_file(archive_file, mimetype="application/zip", as_attachment=True,
-                         download_name="Stereo Depths.zip")
+                         download_name=output_download_name(Path("Stereo Depths - Stereo.zip"), source_name))
     except Exception:
         archive_file.close()
         raise
@@ -186,7 +199,8 @@ def video_result(task_id, output_format="mp4"):
 
 
 def run_video_job(task_id, upload, fps, stereo, depth_strength, batch_size, gpu_fast_mode,
-                  prediction_mode, stop_event, output_format, cross_eyed=False):
+                  prediction_mode, stop_event, output_format, cross_eyed=False,
+                  near_limit=NEAR_LIMIT):
     def progress(done, total):
         video_job.update(frames_done=done, estimated_frames=total)
 
@@ -232,7 +246,7 @@ def run_video_job(task_id, upload, fps, stereo, depth_strength, batch_size, gpu_
                 scene = type(gaussians)(*(values[index:index + 1] for values in gaussians))
                 views = render_novel_views(
                     scene, metadata, depth_strength, stereo, renderer, color_only=gpu_fast_mode,
-                    cross_eyed=cross_eyed,
+                    cross_eyed=cross_eyed, near_limit=near_limit,
                 )
                 outputs.append(views.tobytes())
             # Returning the final view to CPU also completes the prediction events.
@@ -546,6 +560,13 @@ def api_predict():
         maximum: 8
         default: 2
         description: Stereo depth multiplier
+      - name: near_limit
+        in: formData
+        type: number
+        minimum: 1
+        maximum: 10
+        default: 2.5
+        description: How far close objects may come forward. Lower values keep them nearer the screen
       - name: view_layout
         in: formData
         type: string
@@ -581,10 +602,12 @@ def api_predict():
         return jsonify({"error": "Choose JPEG or PNG."}), 400
     depth_strength = 1.0
     cross_eyed = False
+    near_limit = NEAR_LIMIT
     if mode == "stereo":
         try:
             cross_eyed = parse_layout(request.form.get("view_layout", "parallel"))
             depth_strength = parse_depth_strength(request.form.get("depth_strength", "2"))
+            near_limit = parse_near_limit(request.form.get("near_limit", NEAR_LIMIT))
         except ValueError as exc:
             return jsonify({"error": str(exc)}), 400
     if mode in {"stereo", "stereo_sweep"} and not can_render():
@@ -643,7 +666,8 @@ def api_predict():
             Thread(
                 target=run_video_job,
                 args=(task_id, upload, fps, mode == "stereo", depth_strength, batch_size,
-                      gpu_fast_mode, prediction_mode, stop_event, output_format, cross_eyed),
+                      gpu_fast_mode, prediction_mode, stop_event, output_format, cross_eyed,
+                      near_limit),
                 daemon=True,
             ).start()
         except Exception:
@@ -684,10 +708,11 @@ def api_predict():
             del model
 
             if mode == "stereo_sweep":
-                return stereo_sweep_archive(gaussians, metadata, sweep_depths)
+                return stereo_sweep_archive(gaussians, metadata, sweep_depths, file.filename)
 
             if mode == "stereo":
-                result = save_stereo(task_id, gaussians, metadata, depth_strength, image_format, cross_eyed)
+                result = save_stereo(task_id, gaussians, metadata, depth_strength, image_format, cross_eyed,
+                                     near_limit)
                 remember_scene(task_id, gaussians, metadata)
                 return jsonify(result)
 
@@ -727,6 +752,12 @@ def redraw_stereo(task_id):
         minimum: 0
         maximum: 8
         default: 2
+      - name: near_limit
+        in: query
+        type: number
+        minimum: 1
+        maximum: 10
+        default: 2.5
       - name: max_side
         in: query
         type: integer
@@ -752,6 +783,7 @@ def redraw_stereo(task_id):
     try:
         cross_eyed = parse_layout(request.values.get("view_layout", "parallel"))
         depth_strength = parse_depth_strength(request.values.get("depth_strength", "2"))
+        near_limit = parse_near_limit(request.values.get("near_limit", NEAR_LIMIT))
         max_side = int(request.values.get("max_side", "1280"))
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
@@ -769,7 +801,7 @@ def redraw_stereo(task_id):
         gaussians = type(gaussians)(*(value.to(device) for value in gaussians))
         if request.method == "POST":
             return jsonify(save_stereo(task_id, gaussians, metadata, depth_strength, image_format,
-                                       cross_eyed))
+                                       cross_eyed, near_limit))
 
         from sharp.utils.gsplat import GSplatRenderer
 
@@ -778,7 +810,7 @@ def redraw_stereo(task_id):
         preview = SceneMetaData(metadata.focal_length_px * scale, size, metadata.color_space)
         renderer = GSplatRenderer(color_space=metadata.color_space)
         views = render_novel_views(gaussians, preview, depth_strength, True, renderer,
-                                   color_only=True, cross_eyed=cross_eyed)
+                                   color_only=True, cross_eyed=cross_eyed, near_limit=near_limit)
         with BytesIO() as encoded:
             Image.fromarray(views).save(encoded, format="JPEG", quality=90, subsampling=0)
             return Response(encoded.getvalue(), mimetype="image/jpeg",
@@ -862,7 +894,8 @@ def download_archive():
             return jsonify({"error": "The selected files are no longer available."}), 404
         folder = request.form.get("folder_name", "").replace("\\", "/").rsplit("/", 1)[-1]
         folder = re.sub(r"[\x00-\x1f\x7f]", "", folder).strip().strip(".")
-        archive_name = f"{folder}.zip" if folder else "SHARP - Stereo.zip"
+        folder = folder.removesuffix(" - Stereo") or "Stereopair"
+        archive_name = f"{folder} - Stereo.zip"
         archive_file.seek(0)
         return send_file(archive_file, mimetype="application/zip", as_attachment=True,
                          download_name=archive_name)
