@@ -39,6 +39,8 @@ MODEL_PATH = Path(
 RUNTIME_DOWNLOAD_GB = 3.5
 RUNTIME_INSTALLED_GB = 7
 FIRST_PORT = 8080
+# Windows tries IPv6 for "localhost" first, which delays each new connection by two seconds.
+HOST_NAME = "127.0.0.1" if WINDOWS else "localhost"
 
 
 def runtime_dir():
@@ -202,7 +204,7 @@ def start_server():
             continue
         threading.Thread(target=server.serve_forever, daemon=True).start()
         (DATA_DIR / "port").write_text(str(port))
-        return web, server, f"http://localhost:{port}"
+        return web, server, f"http://{HOST_NAME}:{port}"
     raise RuntimeError(f"No free port between {FIRST_PORT} and {FIRST_PORT + 49}.")
 
 
@@ -212,7 +214,7 @@ def running_address():
         port = int((DATA_DIR / "port").read_text())
         with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as response:
             if json.load(response).get("service") == "sharp":
-                return f"http://localhost:{port}"
+                return f"http://{HOST_NAME}:{port}"
     except (OSError, ValueError):
         pass
     return None
