@@ -18,6 +18,8 @@ const TEXT = {
         format_mp4: 'MP4, with audio', format_gif: 'GIF, silent',
         fps_hint: 'A lower frame rate finishes sooner. The clip keeps its length.',
         near_limit: 'Close-up limit', near_hint: 'Lower this if close objects split apart. Raise it for a stronger pop-out effect. It only matters when the background is much farther away.',
+        reddit: 'Reddit mode', reddit_hint: 'Keeps images under 20 MB and GIFs under 100 MB. MP4 videos have no limit.',
+        fitting: 'Fitting Reddit\'s size limit…',
         advanced: 'Advanced', batch: 'Frames per batch', fast_gpu: 'Fast GPU rendering, uses more memory',
         hint_stereo: 'Two views side by side, one for each eye.',
         hint_scene: 'A PLY file for 3D viewers, and a video that moves around the scene.',
@@ -64,6 +66,8 @@ const TEXT = {
         format_mp4: 'MP4，含音频', format_gif: 'GIF，无声',
         fps_hint: '帧率越低，完成越快。视频时长保持不变。',
         near_limit: '近景限制', near_hint: '如果近处物体出现重影，请调低；想要更强的出屏效果，请调高。仅在背景远得多时才有作用。',
+        reddit: 'Reddit 模式', reddit_hint: '图片小于 20 MB，GIF 小于 100 MB。MP4 视频不受限制。',
+        fitting: '正在调整到 Reddit 的大小限制…',
         advanced: '高级', batch: '每批帧数', fast_gpu: '快速 GPU 渲染，占用更多内存',
         hint_stereo: '左右并排的两个视角，每只眼睛各一个。',
         hint_scene: '可用于 3D 查看器的 PLY 文件，以及环绕场景的视频。',
@@ -101,7 +105,7 @@ const IMAGE = /\.(jpe?g|png|webp|bmp|tiff?|heic|heif|avif)$/i;
 const DEPTH_STEPS = [['subtle', 100], ['natural', 200], ['deep', 400], ['extreme', 600]];
 const COMPARE_DEPTHS = [50, 100, 200, 300, 400, 600];
 const MODES = ['sbs', 'wiggle', 'anaglyph', 'original'];
-const SETTINGS = ['imageFormat', 'predictionMode', 'outputFps', 'videoFormat', 'batchSize', 'gpuFastMode', 'nearLimit'];
+const SETTINGS = ['imageFormat', 'predictionMode', 'outputFps', 'videoFormat', 'batchSize', 'gpuFastMode', 'nearLimit', 'reddit'];
 const WIGGLE_MS = 260;
 const VIEW_MAX_WIDTH = 1600;  // Pixels per eye on the preview canvas.
 
@@ -145,7 +149,7 @@ function loadSettings() {
     if (!saved || typeof saved !== 'object') return;
     for (const id of SETTINGS) {
         const control = $(id);
-        if (control.type === 'checkbox') control.checked = saved[id] !== false;
+        if (control.type === 'checkbox') control.checked = saved[id] ?? control.defaultChecked;
         else if (control.type === 'range') control.value = saved[id] ?? control.defaultValue;
         else if ([...control.options].some(option => option.value === saved[id])) control.value = saved[id];
     }
@@ -214,7 +218,7 @@ function addFiles(list, folder = '') {
     const files = [...list].filter(file => !file.name.startsWith('.'));
     const added = files.filter(fileKind).map(file => ({
         id: nextId++, file, kind: fileKind(file), url: URL.createObjectURL(file), depth: defaultDepth,
-        state: 'ready', progress: null, result: null, made: null, saved: null, videos: null, error: '',
+        state: 'ready', progress: null, result: null, made: null, saved: null, videos: null, fits: {}, error: '',
         viewUrl: null, row: null,
     }));
     if (!added.length) {
@@ -305,8 +309,17 @@ async function convertItem(item) {
         const response = await request('/api/predict', {method: 'POST', body: form});
         let data = await response.json();
         if (data.status_url) data = await followVideo(item, data.status_url);
+        const fits = {};
+        if ($('reddit').checked) {
+            item.progress = null;
+            item.fitting = true;
+            render();
+            // A failure here must not lose the conversion. Downloading tries again and explains it.
+            for (const url of [data.stereo_url, data.video_url]) if (url) await fitReddit(fits, url).catch(() => {});
+        }
         if (item.viewUrl) URL.revokeObjectURL(item.viewUrl);
         Object.assign(item, {
+            fits,
             result: data, made, viewUrl: null, shownKey: key, saved: {key, format, layout: madeLayout}, revision: Date.now(),
             state: data.stopped ? 'stopped' : 'done',
             videos: stereoVideo ? {[madeLayout]: data.video_url} : null,
@@ -324,6 +337,7 @@ async function convertItem(item) {
         if (selected === item) showStage();
     } finally {
         item.statusUrl = null;
+        item.fitting = false;
         render();
     }
 }
@@ -519,7 +533,13 @@ function drawStage() {
 const isStereoVideo = item => Boolean(item?.videos) && !item.result.video_url.endsWith('.gif');
 
 /** The file for the chosen layout, or the one that exists until the other is made. */
-const fileUrl = (item, key) => (key === 'video_url' && item.videos?.[layout]) || item.result[key];
+const fullUrl = (item, key) => (key === 'video_url' && item.videos?.[layout]) || item.result[key];
+
+/** The same file, or its smaller copy in Reddit mode. */
+function fileUrl(item, key) {
+    const url = fullUrl(item, key);
+    return ($('reddit').checked && item.fits[url]?.url) || url;
+}
 const canvasSource = () => hasStereoPhoto(selected) ? stereoImage
     : $('resultVideo').readyState >= 2 ? $('resultVideo') : null;
 
@@ -703,8 +723,34 @@ function setLayout(value) {
     }
 }
 
-/** Write the depth, format, and layout that are on screen before downloading them. */
+/** Find or make the copy of a file that fits Reddit's limits. `fits` remembers it by URL. */
+function fitReddit(fits, url) {
+    const fit = fits[url] ??= {};
+    fit.done ??= request(`/api/files/${url.split('/').pop()}/reddit`, {method: 'POST'})
+        .then(response => response.json())
+        .then(data => { fit.url = data.url; })
+        .catch(error => {
+            fit.done = null;
+            throw error;
+        });
+    return fit.done;
+}
+
 async function ensureSaved(item) {
+    await ensureDrawn(item);
+    if (!$('reddit').checked) return;
+    try {
+        for (const [key] of resultFiles(item)) {
+            if (key !== 'ply_url') await fitReddit(item.fits, fullUrl(item, key));
+        }
+    } catch (error) {
+        if (error.status === 404) item.made = null;
+        throw error;
+    }
+}
+
+/** Write the depth, format, and layout that are on screen before downloading them. */
+async function ensureDrawn(item) {
     if (item.videos) return ensureLayout(item);
     const wanted = layout;
     const format = $('imageFormat').value;
@@ -715,6 +761,7 @@ async function ensureSaved(item) {
     try {
         const response = await request(stereoUrl(item, depth, {image_format: format, view_layout: wanted}), {method: 'POST'});
         item.result = await response.json();
+        item.fits = {};  // The new picture can have the same URL.
         item.saved = {key, format, layout: wanted};
         item.revision = Date.now();
     } catch (error) {
@@ -734,6 +781,7 @@ function resultFiles(item) {
 }
 
 async function download(item, key) {
+    say('preparing');
     try {
         await ensureSaved(item);
         const link = document.createElement('a');
@@ -876,6 +924,7 @@ async function saveToFolder() {
 // Interface --------------------------------------------------------------------------------------------
 
 function progressText(item) {
+    if (item.fitting) return t('fitting');
     if (item.progress?.total) return t('frames', {done: item.progress.done, total: Math.max(item.progress.done, item.progress.total)});
     if (item.progress?.done) return t('frames_open', {done: item.progress.done});
     return t('working');

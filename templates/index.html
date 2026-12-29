@@ -90,6 +90,13 @@
                 </div>
                 <p class="hint" id="layoutHint"></p>
             </section>
+            <section class="group">
+                <label class="row">
+                    <span data-i18n="reddit">Reddit mode</span>
+                    <input id="reddit" type="checkbox" aria-describedby="redditHint">
+                </label>
+                <p class="hint" id="redditHint" data-i18n="reddit_hint">Keeps images under 20 MB and GIFs under 100 MB. MP4 videos have no limit.</p>
+            </section>
             <section class="group" id="depthGroup">
                 <div class="row"><h2><label for="depth" data-i18n="depth">Depth</label></h2><output class="value" id="depthValue" for="depth">200%</output></div>
                 <input id="depth" type="range" min="0" max="800" step="5" value="200">

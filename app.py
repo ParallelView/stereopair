@@ -32,6 +32,9 @@ from sharp.utils.device import (
     PredictionTimer, can_render, default_device, empty_cache, supports_bf16,
 )
 from sharp.utils.gaussians import Gaussians3D, SceneMetaData, save_ply
+from sharp.size_limits import (
+    JPEG_MAX_SIDE, REDDIT_GIF_BYTES, REDDIT_IMAGE_BYTES, shrink_gif, shrink_image,
+)
 from sharp.video_processing import VIDEO_EXTENSIONS, extract_video_frame, process_video, swap_eyes
 
 logging.basicConfig(level=logging.INFO)
@@ -66,7 +69,6 @@ WEB_RESULT_NAME = re.compile(r"[0-9a-f]{8}\.(?:ply|jpg|png|mp4|gif)")
 WEB_STAGING_NAME = re.compile(r"[0-9a-f]{8}\.(?:upload|partial)")
 # Full-resolution chroma keeps colored edges aligned between the eyes.
 STEREO_JPEG_OPTIONS = {"format": "JPEG", "quality": 95, "subsampling": 0}
-JPEG_MAX_SIDE = 65500
 PREDICTION_LOCK = Lock()
 VIDEO_JOB_LOCK = Lock()
 # Recent photo predictions stay in system memory (about 75 MB each) so that a new stereo depth
@@ -379,6 +381,51 @@ def swap_video_eyes(filename):
     finally:
         staged_path.unlink(missing_ok=True)
     return jsonify(video_result(task_id, source.suffix[1:]))
+
+
+@app.route("/api/files/<filename>/reddit", methods=["POST"])
+def fit_reddit(filename):
+    """Get a copy of a finished file that fits Reddit's upload limits.
+    ---
+    tags:
+      - Files
+    parameters:
+      - name: filename
+        in: path
+        type: string
+        required: true
+    responses:
+      200:
+        description: >
+          URL of an image under 20 MB or a GIF under 100 MB. Files that already fit, and MP4
+          videos, keep their URL. The original is kept
+      404:
+        description: File not found
+      422:
+        description: The GIF is too long to fit
+    """
+    if not re.fullmatch(r"[a-f0-9]{8}\.(jpg|png|gif|mp4)", filename):
+        return jsonify({"error": "Choose a finished picture, GIF, or video."}), 400
+    source = OUTPUT_DIR / filename
+    if not source.is_file():
+        return jsonify({"error": "This file has expired. Convert it again."}), 404
+    is_gif = source.suffix == ".gif"
+    limit = REDDIT_GIF_BYTES if is_gif else REDDIT_IMAGE_BYTES
+    if source.suffix == ".mp4" or source.stat().st_size < limit:
+        return jsonify({"url": f"/api/files/{filename}"})
+    name = f"{uuid.uuid4().hex[:8]}{'.gif' if is_gif else '.jpg'}"
+    staged_path = (OUTPUT_DIR / name).with_suffix(".partial")
+    try:
+        (shrink_gif if is_gif else shrink_image)(source, staged_path, limit)
+        staged_path.replace(OUTPUT_DIR / name)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 422
+    except (OSError, RuntimeError) as exc:
+        LOGGER.exception("Could not make %s smaller", filename)
+        return jsonify({"error": str(exc)}), 500
+    finally:
+        staged_path.unlink(missing_ok=True)
+    return jsonify({"url": f"/api/files/{name}"})
 
 
 def render_video(gaussians: Gaussians3D, metadata: SceneMetaData, output_path: Path):

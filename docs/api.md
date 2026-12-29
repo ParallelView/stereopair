@@ -11,6 +11,7 @@
 | GET | `/api/scenes/{id}/stereo` | Preview a recent stereo photo at another depth |
 | POST | `/api/scenes/{id}/stereo` | Save a recent stereo photo at another depth or format |
 | POST | `/api/files/{id}.mp4/swap-eyes` | Copy a stereo video or GIF with its eye views exchanged |
+| POST | `/api/files/{name}/reddit` | Get a copy that fits Reddit: images under 20 MB, GIFs under 100 MB, MP4 unchanged |
 | POST | `/api/live/frame` | Render one JPEG as live side-by-side stereo |
 | GET | `/api/files/{id}.ply` | Download PLY file |
 | GET | `/api/files/{id}.mp4` | Download video |

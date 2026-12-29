@@ -47,6 +47,7 @@ New to this? Make the picture small, sit back, and give it a minute. Stop if you
 
 - **Photos, videos and GIFs**, one at a time or a whole folder at once.
 - **Parallel or cross-eyed** with one click, even after converting.
+- **Reddit mode** keeps images under 20 MB and GIFs under 100 MB, so uploads just work.
 - **Depth you can feel out.** Move the slider and the photo follows right away, with no new conversion.
 - **Check your work without free-viewing.** Preview as a wiggle, or in red/cyan for 3D glasses.
 - **Live mode** turns a camera, window or screen into 3D as it moves.
@@ -100,7 +101,8 @@ AMD and Intel graphics cards are not supported yet. On Linux, [use Docker](docs/
 1. Drop a photo on the page and click **Convert**. Pictures with a clear subject and something behind it work best.
 2. Pick **Parallel** for r/ParallelView or **Cross-eyed** for r/CrossView.
 3. Try a depth between 200% and 400%. If edges look smeared, lower it.
-4. Click **Download image** and post it.
+4. Turn on **Reddit mode** so the file is never too big.
+5. Click **Download image** and post it.
 
 For videos, start with the **Draft** quality to check the depth, then convert again with a better one.
 
