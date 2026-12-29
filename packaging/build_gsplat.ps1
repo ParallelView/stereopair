@@ -25,9 +25,10 @@ uv venv --python 3.12 "$work\venv"
 $python = "$work\venv\Scripts\python.exe"
 uv pip install --python $python 'torch==2.7.1+cu128' numpy setuptools wheel ninja jaxtyping rich `
     --extra-index-url https://download.pytorch.org/whl/cu128 --index-strategy unsafe-best-match
-uv pip install --python $python pip
-& $python -m pip download gsplat==1.5.3 --no-binary gsplat --no-deps --no-build-isolation -d $work
-tar -xf "$work\gsplat-1.5.3.tar.gz" -C $work
+$source = (Invoke-RestMethod https://pypi.org/pypi/gsplat/1.5.3/json).urls | Where-Object packagetype -eq 'sdist'
+Invoke-WebRequest $source.url -OutFile "$work\gsplat.tar.gz"
+if ((Get-FileHash "$work\gsplat.tar.gz").Hash -ne $source.digests.sha256) { throw 'gsplat has the wrong checksum' }
+tar -xf "$work\gsplat.tar.gz" -C $work
 
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
 $env:CUDA_HOME = $env:CUDA_PATH = $cuda.FullName
