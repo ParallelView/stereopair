@@ -2,9 +2,11 @@
 
 | Your computer | Download |
 | --- | --- |
-| Mac with Apple silicon, macOS 15 or later | `Stereopair-…-mac.dmg` |
-| Windows 10 or 11 with an NVIDIA graphics card | `Stereopair-…-windows-setup.exe` |
+| Mac with Apple silicon, macOS 15 or later | `Stereopair-1.0.0-mac.dmg` |
+| Windows with an NVIDIA RTX graphics card | Coming soon |
 
-The first launch downloads Apple's SHARP model (2.8 GB). On Windows it also downloads the NVIDIA libraries (about 3.5 GB). After that it works offline.
+**First launch:** the app downloads Apple's SHARP model (2.8 GB). After that it works offline. Apple licenses the model for non-commercial research use only.
 
-The apps are not signed with a paid developer certificate, so your system warns you the first time. The [README](https://github.com/ParallelView/stereopair#install) shows how to open them.
+**Opening it the first time:** the app is not signed with a paid developer certificate, so macOS warns you once. Click **Done**, then go to **System Settings › Privacy & Security** and click **Open Anyway**.
+
+Tested on an M5 Pro with macOS 27. If it does not work on your Mac, please [open an issue](https://github.com/ParallelView/stereopair/issues).

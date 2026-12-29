@@ -9,7 +9,7 @@
 Made for [r/ParallelView](https://www.reddit.com/r/ParallelView/) and [r/CrossView](https://www.reddit.com/r/CrossView/). Free, and it runs on your own computer.
 
 [![Download for Mac](https://img.shields.io/badge/Download_for_Mac-1c1d1e?style=for-the-badge&logo=apple&logoColor=white)](https://github.com/ParallelView/stereopair/releases/latest)
-[![Download for Windows](https://img.shields.io/badge/Download_for_Windows-1a8f99?style=for-the-badge)](https://github.com/ParallelView/stereopair/releases/latest)
+[![Windows: coming soon](https://img.shields.io/badge/Windows-coming_soon-6c7073?style=for-the-badge)](#install)
 
 <table>
 <tr>
@@ -66,10 +66,10 @@ New to this? Make the picture small, sit back, and give it a minute. Stop if you
 
 ## Install
 
-| | Mac | Windows |
+| | Mac | Windows (coming soon) |
 | --- | --- | --- |
 | **You need** | Apple silicon (M1 or later), macOS 15 or later | Windows 10 or 11, an NVIDIA RTX graphics card with a current driver |
-| **Download** | [`.dmg` from the latest release](https://github.com/ParallelView/stereopair/releases/latest) | [`-setup.exe` from the latest release](https://github.com/ParallelView/stereopair/releases/latest) |
+| **Download** | [`.dmg` from the latest release](https://github.com/ParallelView/stereopair/releases/latest) | Not released yet |
 | **First launch gets** | The 3D model (2.8 GB) | The 3D model (2.8 GB) and NVIDIA libraries (about 3.5 GB) |
 
 The apps are not signed with a paid developer certificate, so your computer warns you once. Only download them from this page.
@@ -89,7 +89,7 @@ The apps are not signed with a paid developer certificate, so your computer warn
 1. Run the installer. If Windows shows a blue warning, click **More info**, then **Run anyway**.
 2. Open **Stereopair** from the Start menu and click **Download**. Setup needs about 20 GB of free space while it works, and less afterwards.
 
-The Windows app is new. If something goes wrong, [open an issue](https://github.com/ParallelView/stereopair/issues) and attach the log that **Show log** opens.
+The Windows app is not released yet. These steps are for when it is. If something goes wrong, [open an issue](https://github.com/ParallelView/stereopair/issues) and attach the log that **Show log** opens.
 
 </details>
 
