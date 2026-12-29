@@ -33,7 +33,8 @@ tar -xf "$work\gsplat.tar.gz" -C $work
 $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
 $env:CUDA_HOME = $env:CUDA_PATH = $cuda.FullName
 $env:DISTUTILS_USE_SDK = '1'
-$env:TORCH_CUDA_ARCH_LIST = '6.1;7.0;7.5;8.0;8.6;8.9;9.0;12.0'
+# gsplat needs cooperative groups that start with this generation (RTX 20 is 7.5).
+$env:TORCH_CUDA_ARCH_LIST = '7.0;7.5;8.0;8.6;8.9;9.0;12.0'
 $env:PATH = "$work\venv\Scripts;$cuda\bin;$env:PATH"
 Push-Location "$work\gsplat-1.5.3"
 cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" && `"$python`" setup.py bdist_wheel -d `"$Output`""
